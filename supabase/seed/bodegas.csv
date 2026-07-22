@@ -1,0 +1,9 @@
+codigo,nombre,ciudad,operador,tipo_origen,es_externa
+planta_ibague,Planta Ibagué,Ibagué,Planta,Planta Ibagué,False
+equitel_cali,Equitel Cali,Cali,Equitel/Consignación,Bodega Externa,True
+equitel_bogota,Equitel Bogotá,Bogotá,Equitel/Consignación,Bodega Externa,True
+equitel_barranquilla,Equitel Barranquilla,Barranquilla,Equitel/Consignación,Bodega Externa,True
+equitel_medellin,Equitel Medellín,Medellín,Equitel/Consignación,Bodega Externa,True
+equitel_pereira,Equitel Pereira,Pereira,Equitel/Consignación,Bodega Externa,True
+ol_t_bogota,OL&T Bogotá,Bogotá,OL&T,Bodega Externa,True
+ol_t_cali,OL&T Cali,Cali,OL&T,Bodega Externa,True
