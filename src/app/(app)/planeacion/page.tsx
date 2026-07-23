@@ -1,9 +1,8 @@
-import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import type { Bodega } from "@/lib/types";
 import { SectionCard } from "@/components/ui";
 import PeriodoBodegaSelector from "@/components/PeriodoBodegaSelector";
-import PlaneacionForm from "@/components/PlaneacionForm";
+import PlaneacionTablaForm, { type FilaPlan } from "@/components/PlaneacionTablaForm";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +16,6 @@ export default async function PlaneacionPage({
 }: {
   searchParams: { bodega?: string; periodo?: string };
 }) {
-  await requireRole(["admin", "planeacion"]);
   const supabase = createClient();
 
   const { data: bodegasData } = await supabase
@@ -29,12 +27,8 @@ export default async function PlaneacionPage({
   const bodegaId = Number(searchParams.bodega) || bodegas[0]?.id;
   const periodo = searchParams.periodo || periodoDefault();
 
-  const [{ data: proy }, { data: asig }] = await Promise.all([
-    supabase
-      .from("proyeccion")
-      .select("*, productos(descripcion)")
-      .eq("bodega_id", bodegaId)
-      .order("sugerido_abastecer", { ascending: false }),
+  const [tabla, asig] = await Promise.all([
+    supabase.rpc("rpc_planeacion_tabla", { p_bodega: bodegaId, p_meses: 12 }),
     supabase
       .from("asignaciones")
       .select("articulo, cantidad_asignada")
@@ -43,39 +37,46 @@ export default async function PlaneacionPage({
   ]);
 
   const asignadaPorArt = new Map<string, number>();
-  (asig ?? []).forEach((a: any) => asignadaPorArt.set(a.articulo, Number(a.cantidad_asignada)));
+  (asig.data ?? []).forEach((a: any) => asignadaPorArt.set(a.articulo, Number(a.cantidad_asignada)));
 
-  const filas = (proy ?? []).map((r: any) => ({
+  const filas: FilaPlan[] = (tabla.data ?? []).map((r: any) => ({
     articulo: r.articulo,
-    descripcion: r.productos?.descripcion ?? null,
-    abc: r.abc,
-    prom_mensual: r.prom_mensual,
-    inventario_actual: r.inventario_actual,
-    sugerido_abastecer: r.sugerido_abastecer,
+    descripcion: r.descripcion,
+    inv_satelite: Number(r.inv_satelite),
+    inv_principal_disp: Number(r.inv_principal_disp),
+    consumo_mes_zona: Number(r.consumo_mes_zona),
+    galones_por_unidad: Number(r.galones_por_unidad),
+    sugerido: Number(r.sugerido),
     asignada_actual: asignadaPorArt.has(r.articulo) ? asignadaPorArt.get(r.articulo)! : null,
   }));
 
   const bodegaSel = bodegas.find((b) => b.id === bodegaId);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-800">Planeación de abastecimiento</h1>
-          <p className="text-gray-500 text-sm">
-            Define las cantidades a enviar a cada bodega externa. La sugerencia viene del modelo (EOQ).
-          </p>
-        </div>
+        <p className="text-sm text-gray-500 max-w-2xl">
+          Tabla unificada por bodega satélite: inventario propio y en la principal (A11-001), consumo de la
+          zona y cantidad a enviar en unidades y kilos. Solo producto terminado.
+        </p>
         <PeriodoBodegaSelector bodegas={bodegas} bodegaId={bodegaId} periodo={periodo} basePath="/planeacion" />
       </div>
 
-      <SectionCard titulo={`${bodegaSel?.nombre ?? ""} · ${periodo.slice(0, 7)}`}>
-        {filas.length === 0 ? (
-          <p className="text-sm text-gray-500">No hay proyección cargada para esta bodega.</p>
-        ) : (
-          <PlaneacionForm filas={filas} periodo={periodo} bodegaId={bodegaId} />
-        )}
-      </SectionCard>
+      {tabla.error ? (
+        <SectionCard titulo="Pendiente de migración">
+          <p className="text-sm text-gray-600">
+            Falta ejecutar la migración <code>2026-07_planeacion.sql</code> en Supabase para habilitar esta vista.
+          </p>
+        </SectionCard>
+      ) : (
+        <SectionCard titulo={`${bodegaSel?.nombre ?? ""} · ${periodo.slice(0, 7)}`}>
+          {filas.length === 0 ? (
+            <p className="text-sm text-gray-500">No hay datos para esta bodega.</p>
+          ) : (
+            <PlaneacionTablaForm filas={filas} periodo={periodo} bodegaId={bodegaId} />
+          )}
+        </SectionCard>
+      )}
     </div>
   );
 }

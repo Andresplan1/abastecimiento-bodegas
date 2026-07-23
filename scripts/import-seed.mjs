@@ -79,6 +79,12 @@ async function main() {
   }));
   await insertBatched("productos", productos, 500, { onConflict: "articulo" });
 
+  console.log("→ Actualizando factores galones/unidad de productos…");
+  const factores = readCsv("productos_factores.csv")
+    .map((r) => ({ articulo: r.articulo, galones_por_unidad: n(r.galones_por_unidad) }))
+    .filter((r) => r.galones_por_unidad != null);
+  await insertBatched("productos", factores, 500, { onConflict: "articulo" });
+
   console.log("→ Cargando ventas mensuales…");
   const ventas = readCsv("ventas_mensuales.csv")
     .map((r) => ({
@@ -128,6 +134,30 @@ async function main() {
     }))
     .filter((r) => r.bodega_id);
   await insertBatched("proyeccion", proy, 500, { onConflict: "bodega_id,articulo" });
+
+  console.log("→ Cargando inventario principal (A11-001)…");
+  const invPrin = readCsv("inventario_principal.csv").map((r) => ({
+    articulo: r.articulo,
+    cantidad_disponible: n(r.cantidad_disponible),
+    cantidad_inventario: n(r.cantidad_inventario),
+    galones: n(r.galones),
+    costo_total: n(r.costo_total),
+  }));
+  await insertBatched("inventario_principal", invPrin, 500, { onConflict: "articulo" });
+
+  console.log("→ Cargando clientes…");
+  const clientes = readCsv("clientes.csv").map((r) => ({
+    cliente: r.cliente,
+    nit: r.nit,
+    gal_externa: n(r.gal_externa),
+    gal_ibague: n(r.gal_ibague),
+    gal_total: n(r.gal_total),
+    pct_ibague: n(r.pct_ibague),
+    exclusivo_ibague: r.exclusivo_ibague === "1",
+    ciudades_entrega: r.ciudades_entrega,
+    entrega_en_ciudad_externa: r.entrega_en_ciudad_externa === "1",
+  }));
+  await insertBatched("clientes", clientes, 500, { onConflict: "cliente,nit" });
 
   console.log("\n✅ Carga completada.");
 }

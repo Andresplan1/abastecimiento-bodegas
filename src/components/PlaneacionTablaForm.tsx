@@ -1,0 +1,145 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { num, nf1, kilos, KG_POR_GALON } from "@/lib/format";
+import { guardarBorrador, enviarALogistica } from "@/app/(app)/planeacion/actions";
+
+export interface FilaPlan {
+  articulo: string;
+  descripcion: string | null;
+  inv_satelite: number;
+  inv_principal_disp: number;
+  consumo_mes_zona: number;
+  galones_por_unidad: number;
+  sugerido: number;
+  asignada_actual: number | null;
+}
+
+export default function PlaneacionTablaForm({
+  filas,
+  periodo,
+  bodegaId,
+}: {
+  filas: FilaPlan[];
+  periodo: string;
+  bodegaId: number;
+}) {
+  const [q, setQ] = useState("");
+  const [cant, setCant] = useState<Record<string, number>>(() => {
+    const o: Record<string, number> = {};
+    filas.forEach((f) => (o[f.articulo] = f.asignada_actual ?? Math.round(f.sugerido) ?? 0));
+    return o;
+  });
+
+  const matches = (r: FilaPlan) =>
+    r.articulo.toLowerCase().includes(q.toLowerCase()) ||
+    (r.descripcion ?? "").toLowerCase().includes(q.toLowerCase());
+
+  const totalKilos = useMemo(
+    () => filas.reduce((a, f) => a + kilos(cant[f.articulo] ?? 0, f.galones_por_unidad), 0),
+    [cant, filas]
+  );
+  const totalUnid = useMemo(
+    () => filas.reduce((a, f) => a + (Number(cant[f.articulo]) || 0), 0),
+    [cant, filas]
+  );
+
+  return (
+    <form>
+      <input type="hidden" name="periodo" value={periodo} />
+      <input type="hidden" name="bodega_id" value={bodegaId} />
+
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <input
+          className="input max-w-sm"
+          placeholder="Buscar SKU o producto…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <div className="flex items-center gap-3">
+          <div className="text-sm text-right">
+            <span className="text-gray-500">Total a enviar: </span>
+            <span className="font-semibold">{num(totalUnid)} und</span>
+            <span className="text-gray-400"> · </span>
+            <span className="font-semibold text-brand">{nf1.format(totalKilos)} kg</span>
+          </div>
+          <button formAction={guardarBorrador} className="btn-ghost">
+            Guardar borrador
+          </button>
+          <button formAction={enviarALogistica} className="btn-primary">
+            Enviar a logística
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-auto max-h-[600px] border border-gray-100 rounded-lg">
+        <table className="w-full text-sm">
+          <thead className="text-left text-gray-500 border-b sticky top-0 bg-gray-50 z-10">
+            <tr>
+              <th className="py-2 px-3">Producto</th>
+              <th className="py-2 px-3 text-right">Inv. satélite</th>
+              <th className="py-2 px-3 text-right">Inv. propio A11-001<br /><span className="font-normal text-[10px]">(disponible)</span></th>
+              <th className="py-2 px-3 text-right">Consumo prom/mes<br /><span className="font-normal text-[10px]">(zona)</span></th>
+              <th className="py-2 px-3 text-right">A enviar (und)</th>
+              <th className="py-2 px-3 text-right">Kilos</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filas.map((r) => {
+              const c = cant[r.articulo] ?? 0;
+              const kg = kilos(c, r.galones_por_unidad);
+              const faltaPropio = c > r.inv_principal_disp;
+              return (
+                <tr key={r.articulo} className={`border-b border-gray-50 hover:bg-gray-50 ${matches(r) ? "" : "hidden"}`}>
+                  <td className="py-1.5 px-3">
+                    <span className="font-mono text-xs text-gray-500">{r.articulo}</span>
+                    <br />
+                    <span className="text-gray-800">{r.descripcion}</span>
+                  </td>
+                  <td className="py-1.5 px-3 text-right">{num(r.inv_satelite)}</td>
+                  <td className={`py-1.5 px-3 text-right ${r.inv_principal_disp <= 0 ? "text-red-500" : ""}`}>
+                    {num(r.inv_principal_disp)}
+                  </td>
+                  <td className="py-1.5 px-3 text-right">{nf1.format(r.consumo_mes_zona)}</td>
+                  <td className="py-1.5 px-3 text-right">
+                    <input type="hidden" name={`sug::${r.articulo}`} value={Math.round(r.sugerido) || 0} />
+                    <input
+                      name={`art::${r.articulo}`}
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={c}
+                      onChange={(e) =>
+                        setCant((p) => ({ ...p, [r.articulo]: Number(e.target.value) }))
+                      }
+                      className={`input !py-1 !px-2 w-24 text-right ${
+                        faltaPropio ? "border-amber-400 bg-amber-50" : ""
+                      }`}
+                      title={faltaPropio ? "Supera el inventario disponible en A11-001" : ""}
+                    />
+                  </td>
+                  <td className="py-1.5 px-3 text-right font-medium">{kg > 0 ? nf1.format(kg) : "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot className="sticky bottom-0 bg-gray-100 font-semibold">
+            <tr>
+              <td className="py-2 px-3">Totales</td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td className="py-2 px-3 text-right">{num(totalUnid)}</td>
+              <td className="py-2 px-3 text-right text-brand">{nf1.format(totalKilos)} kg</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <p className="text-xs text-gray-400 mt-2">
+        Kilos ≈ unidades × galones/unidad × {KG_POR_GALON} kg/galón (densidad promedio, ajustable por SKU).
+        Los campos en <span className="text-amber-600">ámbar</span> superan el inventario disponible en la bodega
+        principal A11-001. Solo se envían a logística las líneas con cantidad mayor a 0.
+      </p>
+    </form>
+  );
+}
