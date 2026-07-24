@@ -99,6 +99,31 @@ language sql stable as $$
     and (p_hasta is null or v.periodo <= p_hasta);
 $$;
 
+-- Serie mensual de despachos: externa vs Ibagué por mes (histórico, RETAIL).
+create or replace function rpc_despachos_mensual_split(
+  p_bodega bigint default null, p_desde date default null, p_hasta date default null
+) returns table (periodo date, desp_externa numeric, desp_ibague numeric)
+language sql stable as $$
+  select d.periodo,
+    coalesce(sum(d.num_despachos) filter (where b.es_externa and (p_bodega is null or d.bodega_id = p_bodega)),0)::numeric,
+    coalesce(sum(d.num_despachos) filter (where b.codigo = 'planta_ibague'),0)::numeric
+  from despachos_mensuales d join bodegas b on b.id = d.bodega_id
+  where d.unidad_negocio = 'RETAIL'
+    and (p_desde is null or d.periodo >= p_desde)
+    and (p_hasta is null or d.periodo <= p_hasta)
+  group by d.periodo order by d.periodo;
+$$;
+
+-- Valor del inventario almacenado en bodegas externas (para decisión de almacenamiento).
+create or replace function rpc_valor_inventario_externas()
+returns table (bodega_id bigint, nombre text, valor numeric, unidades numeric)
+language sql stable as $$
+  select i.bodega_id, b.nombre, coalesce(sum(i.costo_total),0)::numeric, coalesce(sum(i.cantidad_inventario),0)::numeric
+  from inventario i join bodegas b on b.id = i.bodega_id and b.es_externa
+  where i.fecha_snapshot = (select max(fecha_snapshot) from inventario)
+  group by i.bodega_id, b.nombre order by 3 desc;
+$$;
+
 -- =============================================================================
 --  FIN
 -- =============================================================================
