@@ -163,6 +163,18 @@ async function main() {
   }));
   await insertBatched("clientes", clientes, 500, { onConflict: "cliente,nit" });
 
+  console.log("→ Cargando despachos mensuales (número de envíos)…");
+  const despachos = readCsv("despachos_mensuales.csv")
+    .map((r) => ({
+      periodo: r.periodo,
+      bodega_id: bidByCode[r.bodega_codigo],
+      unidad_negocio: r.unidad_negocio,
+      num_despachos: n(r.num_despachos),
+    }))
+    .filter((r) => r.bodega_id);
+  await sb.from("despachos_mensuales").delete().gte("id", 0);
+  await insertBatched("despachos_mensuales", despachos, 1000);
+
   console.log("\n✅ Carga completada.");
 }
 

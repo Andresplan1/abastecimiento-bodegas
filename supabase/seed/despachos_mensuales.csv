@@ -1,0 +1,481 @@
+periodo,bodega_codigo,unidad_negocio,num_despachos
+2024-01-01,equitel_bogota,DISTRIBUCION,5
+2024-01-01,equitel_cali,RETAIL,50
+2024-01-01,equitel_cali,INDUSTRIA,4
+2024-01-01,planta_ibague,RETAIL,125
+2024-01-01,planta_ibague,DISTRIBUCION,72
+2024-01-01,equitel_medellin,DISTRIBUCION,2
+2024-01-01,planta_ibague,INDUSTRIA,51
+2024-01-01,equitel_bogota,RETAIL,5
+2024-01-01,equitel_bogota,INDUSTRIA,15
+2024-01-01,planta_ibague,MAQUILA,9
+2024-01-01,planta_ibague,OTROS NO OPERACIONALES,2
+2024-01-01,equitel_cali,DISTRIBUCION,3
+2024-01-01,planta_ibague,NO OPERACIONALES,1
+2024-01-01,equitel_medellin,INDUSTRIA,4
+2024-01-01,equitel_barranquilla,INDUSTRIA,1
+2024-02-01,planta_ibague,INDUSTRIA,67
+2024-02-01,planta_ibague,DISTRIBUCION,106
+2024-02-01,planta_ibague,NO OPERACIONALES,3
+2024-02-01,equitel_bogota,INDUSTRIA,16
+2024-02-01,equitel_cali,RETAIL,50
+2024-02-01,equitel_bogota,DISTRIBUCION,4
+2024-02-01,equitel_medellin,INDUSTRIA,7
+2024-02-01,planta_ibague,RETAIL,123
+2024-02-01,planta_ibague,MAQUILA,15
+2024-02-01,equitel_cali,INDUSTRIA,5
+2024-02-01,equitel_cali,DISTRIBUCION,6
+2024-02-01,equitel_medellin,DISTRIBUCION,3
+2024-02-01,equitel_bogota,RETAIL,4
+2024-02-01,equitel_barranquilla,INDUSTRIA,6
+2024-02-01,planta_ibague,ARRIENDOS,1
+2024-03-01,equitel_cali,RETAIL,43
+2024-03-01,planta_ibague,RETAIL,99
+2024-03-01,planta_ibague,INDUSTRIA,52
+2024-03-01,planta_ibague,DISTRIBUCION,91
+2024-03-01,equitel_medellin,INDUSTRIA,6
+2024-03-01,equitel_bogota,DISTRIBUCION,5
+2024-03-01,equitel_cali,INDUSTRIA,2
+2024-03-01,equitel_bogota,INDUSTRIA,12
+2024-03-01,equitel_barranquilla,DISTRIBUCION,4
+2024-03-01,equitel_medellin,DISTRIBUCION,3
+2024-03-01,planta_ibague,NO OPERACIONALES,2
+2024-03-01,planta_ibague,MAQUILA,9
+2024-03-01,equitel_cali,DISTRIBUCION,7
+2024-03-01,equitel_barranquilla,INDUSTRIA,4
+2024-03-01,planta_ibague,OTROS NO OPERACIONALES,1
+2024-03-01,equitel_bogota,RETAIL,1
+2024-04-01,planta_ibague,DISTRIBUCION,94
+2024-04-01,planta_ibague,RETAIL,140
+2024-04-01,equitel_cali,RETAIL,61
+2024-04-01,planta_ibague,OTROS NO OPERACIONALES,2
+2024-04-01,planta_ibague,INDUSTRIA,60
+2024-04-01,equitel_cali,DISTRIBUCION,12
+2024-04-01,planta_ibague,NO OPERACIONALES,3
+2024-04-01,equitel_medellin,INDUSTRIA,7
+2024-04-01,equitel_bogota,INDUSTRIA,18
+2024-04-01,equitel_cali,INDUSTRIA,6
+2024-04-01,planta_ibague,MAQUILA,19
+2024-04-01,equitel_bogota,DISTRIBUCION,6
+2024-04-01,equitel_barranquilla,DISTRIBUCION,3
+2024-04-01,equitel_medellin,DISTRIBUCION,4
+2024-04-01,equitel_barranquilla,INDUSTRIA,7
+2024-04-01,equitel_bogota,RETAIL,3
+2024-05-01,planta_ibague,DISTRIBUCION,93
+2024-05-01,equitel_bogota,INDUSTRIA,12
+2024-05-01,planta_ibague,INDUSTRIA,56
+2024-05-01,planta_ibague,RETAIL,106
+2024-05-01,equitel_cali,RETAIL,50
+2024-05-01,equitel_bogota,DISTRIBUCION,7
+2024-05-01,equitel_medellin,DISTRIBUCION,5
+2024-05-01,equitel_cali,INDUSTRIA,4
+2024-05-01,equitel_medellin,INDUSTRIA,6
+2024-05-01,equitel_barranquilla,INDUSTRIA,6
+2024-05-01,equitel_barranquilla,DISTRIBUCION,2
+2024-05-01,equitel_bogota,RETAIL,5
+2024-05-01,equitel_cali,DISTRIBUCION,8
+2024-05-01,planta_ibague,OTROS NO OPERACIONALES,1
+2024-05-01,planta_ibague,MAQUILA,10
+2024-05-01,planta_ibague,NO OPERACIONALES,1
+2024-06-01,equitel_medellin,DISTRIBUCION,2
+2024-06-01,planta_ibague,DISTRIBUCION,88
+2024-06-01,equitel_cali,RETAIL,46
+2024-06-01,equitel_cali,DISTRIBUCION,4
+2024-06-01,planta_ibague,INDUSTRIA,69
+2024-06-01,planta_ibague,OTROS NO OPERACIONALES,3
+2024-06-01,planta_ibague,RETAIL,108
+2024-06-01,equitel_bogota,RETAIL,4
+2024-06-01,equitel_medellin,INDUSTRIA,5
+2024-06-01,equitel_bogota,INDUSTRIA,13
+2024-06-01,equitel_cali,INDUSTRIA,4
+2024-06-01,planta_ibague,MAQUILA,16
+2024-06-01,equitel_barranquilla,DISTRIBUCION,1
+2024-06-01,equitel_barranquilla,INDUSTRIA,4
+2024-06-01,equitel_bogota,DISTRIBUCION,3
+2024-07-01,planta_ibague,RETAIL,135
+2024-07-01,planta_ibague,DISTRIBUCION,92
+2024-07-01,planta_ibague,INDUSTRIA,57
+2024-07-01,equitel_barranquilla,DISTRIBUCION,3
+2024-07-01,equitel_medellin,DISTRIBUCION,6
+2024-07-01,equitel_cali,RETAIL,42
+2024-07-01,planta_ibague,MAQUILA,13
+2024-07-01,equitel_bogota,INDUSTRIA,14
+2024-07-01,equitel_cali,INDUSTRIA,2
+2024-07-01,equitel_bogota,RETAIL,6
+2024-07-01,planta_ibague,EXPORTACION,1
+2024-07-01,equitel_barranquilla,INDUSTRIA,2
+2024-07-01,equitel_bogota,DISTRIBUCION,3
+2024-07-01,equitel_cali,DISTRIBUCION,3
+2024-07-01,equitel_medellin,INDUSTRIA,1
+2024-08-01,planta_ibague,EXPORTACION,1
+2024-08-01,equitel_bogota,INDUSTRIA,15
+2024-08-01,planta_ibague,INDUSTRIA,70
+2024-08-01,equitel_barranquilla,INDUSTRIA,5
+2024-08-01,equitel_medellin,INDUSTRIA,11
+2024-08-01,planta_ibague,DISTRIBUCION,86
+2024-08-01,planta_ibague,OTROS NO OPERACIONALES,3
+2024-08-01,planta_ibague,RETAIL,115
+2024-08-01,equitel_bogota,DISTRIBUCION,3
+2024-08-01,equitel_cali,RETAIL,44
+2024-08-01,equitel_medellin,DISTRIBUCION,5
+2024-08-01,equitel_cali,DISTRIBUCION,5
+2024-08-01,equitel_cali,INDUSTRIA,5
+2024-08-01,planta_ibague,MAQUILA,12
+2024-08-01,equitel_bogota,RETAIL,6
+2024-09-01,planta_ibague,INDUSTRIA,88
+2024-09-01,equitel_cali,INDUSTRIA,4
+2024-09-01,planta_ibague,DISTRIBUCION,77
+2024-09-01,equitel_medellin,INDUSTRIA,11
+2024-09-01,planta_ibague,RETAIL,116
+2024-09-01,equitel_cali,RETAIL,46
+2024-09-01,equitel_bogota,INDUSTRIA,6
+2024-09-01,equitel_bogota,RETAIL,8
+2024-09-01,planta_ibague,NO OPERACIONALES,2
+2024-09-01,equitel_bogota,DISTRIBUCION,2
+2024-09-01,planta_ibague,MAQUILA,13
+2024-09-01,equitel_cali,DISTRIBUCION,5
+2024-09-01,planta_ibague,OTROS NO OPERACIONALES,2
+2024-09-01,equitel_medellin,DISTRIBUCION,1
+2024-09-01,equitel_barranquilla,INDUSTRIA,3
+2024-10-01,planta_ibague,INDUSTRIA,75
+2024-10-01,planta_ibague,RETAIL,148
+2024-10-01,equitel_cali,RETAIL,34
+2024-10-01,equitel_medellin,NO OPERACIONALES,1
+2024-10-01,planta_ibague,DISTRIBUCION,102
+2024-10-01,equitel_bogota,INDUSTRIA,16
+2024-10-01,equitel_medellin,INDUSTRIA,8
+2024-10-01,equitel_barranquilla,INDUSTRIA,9
+2024-10-01,equitel_cali,INDUSTRIA,6
+2024-10-01,equitel_cali,DISTRIBUCION,7
+2024-10-01,planta_ibague,MAQUILA,9
+2024-10-01,equitel_bogota,DISTRIBUCION,3
+2024-10-01,equitel_bogota,RETAIL,5
+2024-10-01,planta_ibague,OTROS NO OPERACIONALES,3
+2024-10-01,equitel_medellin,DISTRIBUCION,1
+2024-10-01,planta_ibague,NO OPERACIONALES,1
+2024-11-01,equitel_cali,RETAIL,42
+2024-11-01,planta_ibague,DISTRIBUCION,95
+2024-11-01,planta_ibague,INDUSTRIA,79
+2024-11-01,equitel_medellin,INDUSTRIA,3
+2024-11-01,equitel_barranquilla,INDUSTRIA,8
+2024-11-01,planta_ibague,RETAIL,144
+2024-11-01,equitel_cali,DISTRIBUCION,3
+2024-11-01,equitel_cali,INDUSTRIA,8
+2024-11-01,equitel_bogota,INDUSTRIA,6
+2024-11-01,planta_ibague,MAQUILA,15
+2024-11-01,equitel_bogota,RETAIL,6
+2024-11-01,planta_ibague,OTROS NO OPERACIONALES,1
+2024-11-01,equitel_medellin,DISTRIBUCION,1
+2024-11-01,equitel_medellin,MAQUILA,1
+2024-11-01,equitel_bogota,DISTRIBUCION,1
+2024-12-01,equitel_cali,RETAIL,34
+2024-12-01,planta_ibague,INDUSTRIA,74
+2024-12-01,planta_ibague,DISTRIBUCION,81
+2024-12-01,equitel_cali,INDUSTRIA,4
+2024-12-01,planta_ibague,RETAIL,130
+2024-12-01,equitel_medellin,INDUSTRIA,4
+2024-12-01,equitel_bogota,INDUSTRIA,9
+2024-12-01,planta_ibague,MAQUILA,14
+2024-12-01,equitel_bogota,RETAIL,3
+2024-12-01,equitel_cali,DISTRIBUCION,3
+2024-12-01,equitel_barranquilla,INDUSTRIA,7
+2024-12-01,planta_ibague,OTROS NO OPERACIONALES,1
+2024-12-01,planta_ibague,NO OPERACIONALES,5
+2024-12-01,equitel_bogota,MAQUILA,1
+2024-12-01,equitel_bogota,DISTRIBUCION,1
+2025-01-01,planta_ibague,DISTRIBUCION,65
+2025-01-01,planta_ibague,RETAIL,131
+2025-01-01,equitel_cali,RETAIL,37
+2025-01-01,equitel_cali,DISTRIBUCION,5
+2025-01-01,planta_ibague,INDUSTRIA,58
+2025-01-01,equitel_bogota,INDUSTRIA,7
+2025-01-01,equitel_medellin,DISTRIBUCION,1
+2025-01-01,equitel_medellin,INDUSTRIA,4
+2025-01-01,planta_ibague,OTROS NO OPERACIONALES,1
+2025-01-01,equitel_bogota,RETAIL,2
+2025-01-01,planta_ibague,MAQUILA,9
+2025-01-01,planta_ibague,NO OPERACIONALES,2
+2025-01-01,equitel_barranquilla,INDUSTRIA,5
+2025-01-01,equitel_bogota,DISTRIBUCION,2
+2025-01-01,equitel_cali,INDUSTRIA,2
+2025-01-01,equitel_barranquilla,DISTRIBUCION,1
+2025-02-01,planta_ibague,INDUSTRIA,71
+2025-02-01,equitel_cali,RETAIL,35
+2025-02-01,equitel_cali,INDUSTRIA,5
+2025-02-01,equitel_bogota,INDUSTRIA,7
+2025-02-01,planta_ibague,RETAIL,141
+2025-02-01,planta_ibague,DISTRIBUCION,78
+2025-02-01,equitel_bogota,DISTRIBUCION,1
+2025-02-01,equitel_cali,DISTRIBUCION,2
+2025-02-01,equitel_barranquilla,INDUSTRIA,9
+2025-02-01,planta_ibague,NO OPERACIONALES,3
+2025-02-01,equitel_bogota,RETAIL,3
+2025-02-01,equitel_medellin,INDUSTRIA,6
+2025-02-01,planta_ibague,MAQUILA,12
+2025-02-01,equitel_barranquilla,DISTRIBUCION,1
+2025-02-01,equitel_medellin,DISTRIBUCION,1
+2025-02-01,planta_ibague,OTROS NO OPERACIONALES,1
+2025-02-01,equitel_pereira,INDUSTRIA,1
+2025-03-01,planta_ibague,INDUSTRIA,79
+2025-03-01,planta_ibague,DISTRIBUCION,68
+2025-03-01,equitel_barranquilla,INDUSTRIA,6
+2025-03-01,equitel_cali,RETAIL,30
+2025-03-01,planta_ibague,RETAIL,126
+2025-03-01,planta_ibague,MAQUILA,10
+2025-03-01,equitel_medellin,INDUSTRIA,3
+2025-03-01,equitel_cali,DISTRIBUCION,4
+2025-03-01,equitel_bogota,INDUSTRIA,10
+2025-03-01,equitel_bogota,RETAIL,3
+2025-03-01,planta_ibague,OTROS NO OPERACIONALES,2
+2025-03-01,equitel_cali,INDUSTRIA,2
+2025-04-01,planta_ibague,MAQUILA,13
+2025-04-01,equitel_cali,RETAIL,22
+2025-04-01,equitel_bogota,INDUSTRIA,14
+2025-04-01,planta_ibague,INDUSTRIA,77
+2025-04-01,planta_ibague,RETAIL,124
+2025-04-01,planta_ibague,DISTRIBUCION,73
+2025-04-01,equitel_cali,INDUSTRIA,3
+2025-04-01,planta_ibague,OTROS NO OPERACIONALES,1
+2025-04-01,equitel_cali,DISTRIBUCION,2
+2025-04-01,equitel_barranquilla,INDUSTRIA,5
+2025-04-01,equitel_bogota,DISTRIBUCION,2
+2025-04-01,equitel_bogota,RETAIL,3
+2025-04-01,equitel_medellin,INDUSTRIA,1
+2025-04-01,equitel_pereira,INDUSTRIA,1
+2025-04-01,planta_ibague,VALVOLINE RETAIL,1
+2025-05-01,equitel_bogota,INDUSTRIA,11
+2025-05-01,planta_ibague,INDUSTRIA,82
+2025-05-01,equitel_barranquilla,INDUSTRIA,3
+2025-05-01,equitel_cali,INDUSTRIA,2
+2025-05-01,planta_ibague,RETAIL,126
+2025-05-01,planta_ibague,OTROS NO OPERACIONALES,3
+2025-05-01,planta_ibague,DISTRIBUCION,77
+2025-05-01,equitel_medellin,INDUSTRIA,3
+2025-05-01,equitel_cali,RETAIL,24
+2025-05-01,planta_ibague,MAQUILA,12
+2025-05-01,equitel_bogota,RETAIL,2
+2025-05-01,equitel_cali,DISTRIBUCION,1
+2025-05-01,equitel_bogota,DISTRIBUCION,2
+2025-06-01,planta_ibague,DISTRIBUCION,75
+2025-06-01,planta_ibague,INDUSTRIA,80
+2025-06-01,planta_ibague,MAQUILA,17
+2025-06-01,planta_ibague,RETAIL,108
+2025-06-01,equitel_bogota,INDUSTRIA,15
+2025-06-01,equitel_cali,INDUSTRIA,3
+2025-06-01,equitel_bogota,RETAIL,8
+2025-06-01,equitel_barranquilla,INDUSTRIA,8
+2025-06-01,planta_ibague,OTROS NO OPERACIONALES,1
+2025-06-01,equitel_cali,RETAIL,18
+2025-06-01,equitel_cali,DISTRIBUCION,1
+2025-06-01,equitel_medellin,INDUSTRIA,2
+2025-07-01,planta_ibague,INDUSTRIA,88
+2025-07-01,equitel_bogota,INDUSTRIA,13
+2025-07-01,planta_ibague,RETAIL,139
+2025-07-01,planta_ibague,DISTRIBUCION,106
+2025-07-01,equitel_barranquilla,INDUSTRIA,7
+2025-07-01,equitel_cali,RETAIL,34
+2025-07-01,equitel_bogota,DISTRIBUCION,2
+2025-07-01,planta_ibague,MAQUILA,12
+2025-07-01,equitel_medellin,INDUSTRIA,2
+2025-07-01,equitel_bogota,RETAIL,7
+2025-07-01,equitel_medellin,DISTRIBUCION,1
+2025-07-01,equitel_cali,DISTRIBUCION,2
+2025-07-01,equitel_cali,INDUSTRIA,1
+2025-07-01,planta_ibague,OTROS NO OPERACIONALES,1
+2025-07-01,planta_ibague,NO OPERACIONALES,2
+2025-08-01,equitel_bogota,INDUSTRIA,19
+2025-08-01,equitel_medellin,INDUSTRIA,4
+2025-08-01,planta_ibague,INDUSTRIA,84
+2025-08-01,planta_ibague,DISTRIBUCION,82
+2025-08-01,planta_ibague,OTROS NO OPERACIONALES,2
+2025-08-01,equitel_cali,DISTRIBUCION,5
+2025-08-01,planta_ibague,RETAIL,120
+2025-08-01,equitel_barranquilla,INDUSTRIA,6
+2025-08-01,planta_ibague,MAQUILA,18
+2025-08-01,equitel_bogota,RETAIL,4
+2025-08-01,equitel_medellin,DISTRIBUCION,1
+2025-08-01,equitel_bogota,DISTRIBUCION,3
+2025-08-01,equitel_cali,RETAIL,26
+2025-08-01,equitel_cali,INDUSTRIA,1
+2025-08-01,ol_t_cali,RETAIL,3
+2025-08-01,planta_ibague,NO OPERACIONALES,1
+2025-08-01,ol_t_bogota,DISTRIBUCION,1
+2025-09-01,planta_ibague,INDUSTRIA,91
+2025-09-01,equitel_cali,RETAIL,36
+2025-09-01,planta_ibague,DISTRIBUCION,77
+2025-09-01,planta_ibague,RETAIL,155
+2025-09-01,equitel_barranquilla,INDUSTRIA,7
+2025-09-01,equitel_bogota,INDUSTRIA,9
+2025-09-01,planta_ibague,VALVOLINE RETAIL,7
+2025-09-01,equitel_bogota,DISTRIBUCION,2
+2025-09-01,planta_ibague,MAQUILA,10
+2025-09-01,ol_t_cali,RETAIL,7
+2025-09-01,equitel_cali,DISTRIBUCION,3
+2025-09-01,ol_t_bogota,INDUSTRIA,3
+2025-09-01,equitel_barranquilla,DISTRIBUCION,1
+2025-09-01,planta_ibague,NO OPERACIONALES,1
+2025-09-01,planta_ibague,OTROS NO OPERACIONALES,1
+2025-09-01,ol_t_bogota,VALVOLINE RETAIL,7
+2025-09-01,equitel_cali,INDUSTRIA,1
+2025-09-01,ol_t_bogota,RETAIL,2
+2025-09-01,equitel_bogota,RETAIL,1
+2025-10-01,ol_t_bogota,VALVOLINE RETAIL,11
+2025-10-01,planta_ibague,RETAIL,129
+2025-10-01,planta_ibague,INDUSTRIA,104
+2025-10-01,equitel_cali,INDUSTRIA,3
+2025-10-01,planta_ibague,DISTRIBUCION,80
+2025-10-01,equitel_barranquilla,INDUSTRIA,9
+2025-10-01,equitel_bogota,DISTRIBUCION,2
+2025-10-01,equitel_bogota,INDUSTRIA,11
+2025-10-01,planta_ibague,OTROS NO OPERACIONALES,3
+2025-10-01,planta_ibague,MAQUILA,17
+2025-10-01,equitel_cali,RETAIL,16
+2025-10-01,ol_t_cali,INDUSTRIA,3
+2025-10-01,ol_t_cali,RETAIL,22
+2025-10-01,planta_ibague,NO OPERACIONALES,4
+2025-10-01,equitel_cali,DISTRIBUCION,2
+2025-10-01,equitel_medellin,INDUSTRIA,2
+2025-10-01,ol_t_bogota,INDUSTRIA,2
+2025-10-01,planta_ibague,VALVOLINE RETAIL,1
+2025-10-01,ol_t_bogota,RETAIL,1
+2025-10-01,equitel_medellin,VALVOLINE INDUSTRIA,1
+2025-10-01,planta_ibague,EXPORTACION,1
+2025-11-01,planta_ibague,INDUSTRIA,80
+2025-11-01,equitel_barranquilla,INDUSTRIA,3
+2025-11-01,equitel_cali,DISTRIBUCION,1
+2025-11-01,planta_ibague,RETAIL,132
+2025-11-01,equitel_cali,RETAIL,11
+2025-11-01,ol_t_cali,RETAIL,19
+2025-11-01,equitel_bogota,DISTRIBUCION,2
+2025-11-01,planta_ibague,MAQUILA,13
+2025-11-01,ol_t_cali,INDUSTRIA,1
+2025-11-01,planta_ibague,DISTRIBUCION,78
+2025-11-01,equitel_medellin,INDUSTRIA,1
+2025-11-01,equitel_bogota,INDUSTRIA,9
+2025-11-01,equitel_barranquilla,DISTRIBUCION,1
+2025-11-01,ol_t_bogota,INDUSTRIA,4
+2025-11-01,ol_t_bogota,VALVOLINE RETAIL,20
+2025-11-01,ol_t_bogota,RETAIL,8
+2025-11-01,equitel_bogota,RETAIL,1
+2025-11-01,planta_ibague,NO OPERACIONALES,1
+2025-11-01,planta_ibague,OTROS NO OPERACIONALES,2
+2025-11-01,planta_ibague,VALVOLINE RETAIL,1
+2025-11-01,planta_ibague,EXPORTACION,2
+2025-11-01,ol_t_bogota,DISTRIBUCION,1
+2025-11-01,equitel_cali,INDUSTRIA,1
+2025-12-01,equitel_cali,RETAIL,10
+2025-12-01,ol_t_cali,RETAIL,37
+2025-12-01,planta_ibague,DISTRIBUCION,74
+2025-12-01,equitel_barranquilla,INDUSTRIA,4
+2025-12-01,equitel_bogota,INDUSTRIA,6
+2025-12-01,planta_ibague,RETAIL,102
+2025-12-01,planta_ibague,INDUSTRIA,92
+2025-12-01,equitel_cali,DISTRIBUCION,2
+2025-12-01,equitel_cali,INDUSTRIA,1
+2025-12-01,ol_t_bogota,VALVOLINE RETAIL,22
+2025-12-01,equitel_bogota,VALVOLINE INDUSTRIA,3
+2025-12-01,ol_t_bogota,RETAIL,19
+2025-12-01,ol_t_bogota,INDUSTRIA,6
+2025-12-01,planta_ibague,OTROS NO OPERACIONALES,1
+2025-12-01,ol_t_cali,DISTRIBUCION,1
+2025-12-01,planta_ibague,MAQUILA,10
+2025-12-01,ol_t_bogota,DISTRIBUCION,1
+2025-12-01,equitel_bogota,RETAIL,2
+2025-12-01,planta_ibague,EXPORTACION,4
+2025-12-01,planta_ibague,NO OPERACIONALES,1
+2025-12-01,equitel_medellin,INDUSTRIA,1
+2025-12-01,equitel_bogota,DISTRIBUCION,1
+2026-01-01,planta_ibague,DISTRIBUCION,60
+2026-01-01,ol_t_cali,RETAIL,48
+2026-01-01,equitel_cali,RETAIL,6
+2026-01-01,equitel_barranquilla,INDUSTRIA,2
+2026-01-01,planta_ibague,INDUSTRIA,51
+2026-01-01,ol_t_bogota,RETAIL,54
+2026-01-01,equitel_bogota,DISTRIBUCION,1
+2026-01-01,ol_t_bogota,VALVOLINE RETAIL,21
+2026-01-01,planta_ibague,MAQUILA,7
+2026-01-01,planta_ibague,RETAIL,69
+2026-01-01,planta_ibague,EXPORTACION,2
+2026-01-01,ol_t_bogota,INDUSTRIA,5
+2026-01-01,planta_ibague,NO OPERACIONALES,2
+2026-01-01,ol_t_bogota,DISTRIBUCION,1
+2026-01-01,equitel_cali,DISTRIBUCION,2
+2026-01-01,equitel_medellin,DISTRIBUCION,1
+2026-01-01,ol_t_cali,INDUSTRIA,1
+2026-01-01,equitel_bogota,INDUSTRIA,6
+2026-01-01,planta_ibague,OTROS NO OPERACIONALES,2
+2026-02-01,ol_t_bogota,RETAIL,65
+2026-02-01,ol_t_cali,RETAIL,49
+2026-02-01,ol_t_bogota,VALVOLINE RETAIL,26
+2026-02-01,planta_ibague,INDUSTRIA,98
+2026-02-01,equitel_barranquilla,INDUSTRIA,7
+2026-02-01,equitel_bogota,INDUSTRIA,10
+2026-02-01,ol_t_cali,INDUSTRIA,3
+2026-02-01,planta_ibague,RETAIL,87
+2026-02-01,planta_ibague,DISTRIBUCION,81
+2026-02-01,equitel_cali,RETAIL,4
+2026-02-01,ol_t_bogota,INDUSTRIA,4
+2026-02-01,planta_ibague,MAQUILA,8
+2026-02-01,planta_ibague,OTROS NO OPERACIONALES,2
+2026-02-01,equitel_bogota,DISTRIBUCION,1
+2026-02-01,equitel_bogota,RETAIL,1
+2026-02-01,equitel_cali,INDUSTRIA,1
+2026-02-01,ol_t_bogota,DISTRIBUCION,2
+2026-02-01,planta_ibague,VALVOLINE RETAIL,2
+2026-02-01,planta_ibague,EXPORTACION,1
+2026-02-01,ol_t_cali,DISTRIBUCION,1
+2026-02-01,ol_t_cali,VALVOLINE RETAIL,2
+2026-02-01,ol_t_bogota,VALVOLINE INDUSTRIA,1
+2026-03-01,ol_t_bogota,RETAIL,70
+2026-03-01,ol_t_cali,RETAIL,58
+2026-03-01,planta_ibague,DISTRIBUCION,71
+2026-03-01,planta_ibague,INDUSTRIA,77
+2026-03-01,equitel_barranquilla,INDUSTRIA,10
+2026-03-01,planta_ibague,RETAIL,95
+2026-03-01,planta_ibague,MAQUILA,8
+2026-03-01,ol_t_bogota,VALVOLINE RETAIL,18
+2026-03-01,equitel_bogota,INDUSTRIA,9
+2026-03-01,planta_ibague,OTROS NO OPERACIONALES,3
+2026-03-01,planta_ibague,EXPORTACION,3
+2026-03-01,ol_t_bogota,DISTRIBUCION,2
+2026-03-01,planta_ibague,VALVOLINE RETAIL,2
+2026-03-01,ol_t_bogota,INDUSTRIA,5
+2026-03-01,ol_t_cali,INDUSTRIA,1
+2026-03-01,planta_ibague,NO OPERACIONALES,1
+2026-03-01,equitel_bogota,RETAIL,1
+2026-03-01,equitel_cali,INDUSTRIA,1
+2026-04-01,planta_ibague,DISTRIBUCION,66
+2026-04-01,equitel_barranquilla,INDUSTRIA,13
+2026-04-01,equitel_bogota,INDUSTRIA,9
+2026-04-01,planta_ibague,INDUSTRIA,76
+2026-04-01,ol_t_bogota,RETAIL,64
+2026-04-01,planta_ibague,RETAIL,118
+2026-04-01,ol_t_cali,INDUSTRIA,2
+2026-04-01,ol_t_bogota,INDUSTRIA,2
+2026-04-01,ol_t_cali,RETAIL,36
+2026-04-01,ol_t_bogota,VALVOLINE RETAIL,10
+2026-04-01,planta_ibague,MAQUILA,9
+2026-04-01,equitel_cali,INDUSTRIA,1
+2026-04-01,planta_ibague,OTROS NO OPERACIONALES,2
+2026-04-01,equitel_medellin,DISTRIBUCION,1
+2026-04-01,equitel_cali,DISTRIBUCION,1
+2026-04-01,planta_ibague,VALVOLINE RETAIL,1
+2026-04-01,equitel_cali,RETAIL,1
+2026-04-01,equitel_bogota,RETAIL,1
+2026-04-01,ol_t_bogota,DISTRIBUCION,1
+2026-05-01,planta_ibague,INDUSTRIA,77
+2026-05-01,equitel_barranquilla,INDUSTRIA,6
+2026-05-01,equitel_bogota,INDUSTRIA,6
+2026-05-01,ol_t_cali,RETAIL,37
+2026-05-01,planta_ibague,RETAIL,52
+2026-05-01,planta_ibague,DISTRIBUCION,38
+2026-05-01,equitel_bogota,DISTRIBUCION,2
+2026-05-01,ol_t_cali,INDUSTRIA,3
+2026-05-01,ol_t_bogota,RETAIL,50
+2026-05-01,ol_t_bogota,DISTRIBUCION,1
+2026-05-01,planta_ibague,EXPORTACION,3
+2026-05-01,ol_t_bogota,VALVOLINE RETAIL,3
+2026-05-01,ol_t_bogota,INDUSTRIA,4
+2026-05-01,planta_ibague,MAQUILA,5
+2026-05-01,equitel_bogota,RETAIL,2
+2026-05-01,equitel_cali,DISTRIBUCION,1
