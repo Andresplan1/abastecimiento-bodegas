@@ -6,9 +6,14 @@ const config: Config = {
     extend: {
       colors: {
         brand: {
-          DEFAULT: "#0e5a8a",
-          dark: "#083a5a",
-          light: "#1477b3",
+          DEFAULT: "#3B2860",
+          dark: "#2A1C48",
+          light: "#4E3A7A",
+        },
+        rojo: {
+          DEFAULT: "#D40024",
+          dark: "#A80020",
+          light: "#E11B3C",
         },
       },
     },

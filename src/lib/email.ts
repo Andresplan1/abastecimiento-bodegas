@@ -43,7 +43,7 @@ export async function enviarCorreo({ to, subject, html }: CorreoInput) {
 export function plantilla(titulo: string, cuerpoHtml: string, url?: string) {
   return `
   <div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden">
-    <div style="background:#0e5a8a;color:#fff;padding:18px 24px">
+    <div style="background:#3B2860;color:#fff;padding:18px 24px">
       <h2 style="margin:0;font-size:18px">${titulo}</h2>
       <p style="margin:4px 0 0;font-size:12px;opacity:.85">Abastecimiento de Bodegas Externas</p>
     </div>
@@ -51,7 +51,7 @@ export function plantilla(titulo: string, cuerpoHtml: string, url?: string) {
       ${cuerpoHtml}
       ${
         url
-          ? `<p style="margin-top:24px"><a href="${url}" style="background:#0e5a8a;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;display:inline-block">Abrir el aplicativo</a></p>`
+          ? `<p style="margin-top:24px"><a href="${url}" style="background:#3B2860;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;display:inline-block">Abrir el aplicativo</a></p>`
           : ""
       }
     </div>

@@ -31,8 +31,10 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center px-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-6">
-          <h1 className="text-2xl font-bold text-brand">Abastecimiento de Bodegas</h1>
-          <p className="text-gray-500 text-sm mt-1">Bodegas externas · Prolub / Equitel</p>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo-prolub.png" alt="Prolub" className="h-14 mx-auto mb-3 object-contain" />
+          <h1 className="text-xl font-bold text-brand">Abastecimiento de Bodegas</h1>
+          <p className="text-gray-500 text-sm mt-1">Bodegas externas</p>
         </div>
         <form onSubmit={onSubmit} className="card p-6 space-y-4">
           <div>

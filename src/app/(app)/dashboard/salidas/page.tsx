@@ -51,7 +51,7 @@ export default async function SalidasPage() {
         </SectionCard>
         <div className="lg:col-span-2">
           <SectionCard titulo="Volumen por bodega externa (kg)">
-            <BarrasBodegas data={barras} color="#f59e0b" />
+            <BarrasBodegas data={barras} color="#D40024" />
           </SectionCard>
         </div>
       </div>

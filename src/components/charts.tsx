@@ -17,7 +17,7 @@ import {
 } from "recharts";
 import { mesCorto, num } from "@/lib/format";
 
-const COLORS = ["#0e5a8a", "#f59e0b", "#10b981", "#8b5cf6", "#ef4444", "#14b8a6"];
+const COLORS = ["#3B2860", "#D40024", "#10b981", "#8b5cf6", "#ef4444", "#14b8a6"];
 
 export function SerieMensual({
   data,
@@ -34,7 +34,7 @@ export function SerieMensual({
         <XAxis dataKey="mes" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
         <YAxis tick={{ fontSize: 11 }} width={54} tickFormatter={(v) => num(v)} />
         <Tooltip formatter={(v: number) => num(v)} />
-        <Line type="monotone" dataKey={campo} stroke="#0e5a8a" strokeWidth={2} dot={false} />
+        <Line type="monotone" dataKey={campo} stroke="#3B2860" strokeWidth={2} dot={false} />
       </LineChart>
     </ResponsiveContainer>
   );
@@ -56,7 +56,7 @@ export function BarrasProductos({
         <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={(v) => num(v)} />
         <YAxis type="category" dataKey="nombre" tick={{ fontSize: 10 }} width={160} />
         <Tooltip formatter={(v: number) => num(v)} />
-        <Bar dataKey="galones" fill="#0e5a8a" radius={[0, 4, 4, 0]} />
+        <Bar dataKey="galones" fill="#3B2860" radius={[0, 4, 4, 0]} />
       </BarChart>
     </ResponsiveContainer>
   );
@@ -77,8 +77,8 @@ export function Dona({
     <ResponsiveContainer width="100%" height={240}>
       <PieChart>
         <Pie data={data} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2}>
-          <Cell fill="#f59e0b" />
-          <Cell fill="#0e5a8a" />
+          <Cell fill="#D40024" />
+          <Cell fill="#3B2860" />
         </Pie>
         <Tooltip formatter={(v: number) => num(v)} />
         <Legend wrapperStyle={{ fontSize: 12 }} />
@@ -89,7 +89,7 @@ export function Dona({
 
 export function BarrasBodegas({
   data,
-  color = "#0e5a8a",
+  color = "#3B2860",
 }: {
   data: { nombre: string; valor: number }[];
   color?: string;
@@ -117,7 +117,7 @@ export function LineaPorc({ data }: { data: { periodo: string; pct: number }[] }
         <XAxis dataKey="mes" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
         <YAxis tick={{ fontSize: 11 }} width={40} tickFormatter={(v) => `${v}%`} domain={[0, "auto"]} />
         <Tooltip formatter={(v: number) => `${v}%`} />
-        <Line type="monotone" dataKey="pct" stroke="#f59e0b" strokeWidth={2} dot={false} />
+        <Line type="monotone" dataKey="pct" stroke="#D40024" strokeWidth={2} dot={false} />
       </LineChart>
     </ResponsiveContainer>
   );
@@ -141,8 +141,8 @@ export function BarrasCiudad({
         <YAxis type="category" dataKey="ciudad" tick={{ fontSize: 10 }} width={110} />
         <Tooltip formatter={(v: number) => num(v)} />
         <Legend wrapperStyle={{ fontSize: 12 }} />
-        <Bar dataKey="Externa" stackId="a" fill="#f59e0b" />
-        <Bar dataKey="Ibagué" stackId="a" fill="#0e5a8a" />
+        <Bar dataKey="Externa" stackId="a" fill="#D40024" />
+        <Bar dataKey="Ibagué" stackId="a" fill="#3B2860" />
       </BarChart>
     </ResponsiveContainer>
   );

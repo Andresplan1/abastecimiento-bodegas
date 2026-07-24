@@ -56,7 +56,7 @@ export default async function ResumenPage() {
 
       <SectionCard titulo="Estado por bodega externa (galones RETAIL)">
         <div className="grid lg:grid-cols-2 gap-6">
-          <BarrasBodegas data={barras} color="#f59e0b" />
+          <BarrasBodegas data={barras} color="#D40024" />
           <div className="overflow-auto max-h-[360px]">
             <table className="w-full text-sm">
               <thead className="text-left text-gray-500 border-b sticky top-0 bg-white">
