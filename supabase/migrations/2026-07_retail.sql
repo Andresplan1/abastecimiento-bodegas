@@ -87,7 +87,7 @@ language sql stable as $$
   join ventas_mensuales v on v.ciudad_entrega = c.ciudad_entrega and v.unidad_negocio = 'RETAIL'
   join bodegas b on b.id = v.bodega_id
   where (p_desde is null or v.periodo >= p_desde)
-  group by c.ciudad_entrega order by gal_total desc;
+  group by c.ciudad_entrega order by coalesce(sum(v.galones),0) desc;
 $$;
 
 create or replace function rpc_planeacion_tabla(p_bodega bigint, p_meses int default 12)
@@ -150,7 +150,7 @@ language sql stable as $$
   left join productos pr on pr.articulo = v.articulo
   cross join desde
   where v.unidad_negocio = 'RETAIL' and v.periodo >= desde.d
-  group by v.articulo having coalesce(sum(v.galones),0) > 0 order by gal_total desc;
+  group by v.articulo having coalesce(sum(v.galones),0) > 0 order by coalesce(sum(v.galones),0) desc;
 $$;
 
 -- =============================================================================
