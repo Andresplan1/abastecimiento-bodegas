@@ -73,7 +73,12 @@ export default async function PlaneacionPage({
           {filas.length === 0 ? (
             <p className="text-sm text-gray-500">No hay datos para esta bodega.</p>
           ) : (
-            <PlaneacionTablaForm filas={filas} periodo={periodo} bodegaId={bodegaId} />
+            <PlaneacionTablaForm
+              filas={filas}
+              periodo={periodo}
+              bodegaId={bodegaId}
+              bodegaNombre={bodegaSel?.nombre ?? ""}
+            />
           )}
         </SectionCard>
       )}

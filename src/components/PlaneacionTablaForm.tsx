@@ -19,12 +19,15 @@ export default function PlaneacionTablaForm({
   filas,
   periodo,
   bodegaId,
+  bodegaNombre = "",
 }: {
   filas: FilaPlan[];
   periodo: string;
   bodegaId: number;
+  bodegaNombre?: string;
 }) {
   const [q, setQ] = useState("");
+  const [verResumen, setVerResumen] = useState(false);
   const [cant, setCant] = useState<Record<string, number>>(() => {
     const o: Record<string, number> = {};
     filas.forEach((f) => (o[f.articulo] = f.asignada_actual ?? Math.round(f.sugerido) ?? 0));
@@ -41,6 +44,17 @@ export default function PlaneacionTablaForm({
   );
   const totalUnid = useMemo(
     () => filas.reduce((a, f) => a + (Number(cant[f.articulo]) || 0), 0),
+    [cant, filas]
+  );
+
+  const pedido = useMemo(
+    () =>
+      filas
+        .map((f) => {
+          const c = Number(cant[f.articulo]) || 0;
+          return { ...f, c, kg: kilos(c, f.galones_por_unidad) };
+        })
+        .filter((f) => f.c > 0),
     [cant, filas]
   );
 
@@ -63,6 +77,9 @@ export default function PlaneacionTablaForm({
             <span className="text-gray-400"> · </span>
             <span className="font-semibold text-brand">{nf1.format(totalKilos)} kg</span>
           </div>
+          <button type="button" onClick={() => setVerResumen(true)} className="btn-ghost">
+            Ver resumen del pedido
+          </button>
           <button formAction={guardarBorrador} className="btn-ghost">
             Guardar borrador
           </button>
@@ -140,6 +157,69 @@ export default function PlaneacionTablaForm({
         Los campos en <span className="text-amber-600">ámbar</span> superan el inventario disponible en la bodega
         principal A11-001. Solo se envían a logística las líneas con cantidad mayor a 0.
       </p>
+
+      {verResumen && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-start md:items-center justify-center p-4 overflow-auto no-print">
+          <div className="bg-white rounded-xl w-full max-w-2xl my-8 shadow-xl">
+            <div className="printable">
+              <div className="p-5 border-b">
+                <h3 className="text-lg font-bold text-gray-800">Resumen del pedido</h3>
+                <p className="text-sm text-gray-500">
+                  {bodegaNombre} · Periodo {periodo.slice(0, 7)}
+                </p>
+              </div>
+              <div className="p-5">
+                {pedido.length === 0 ? (
+                  <p className="text-sm text-gray-500">
+                    Aún no has asignado cantidades. Escribe las cantidades a enviar en la tabla.
+                  </p>
+                ) : (
+                  <table className="w-full text-sm">
+                    <thead className="text-left text-gray-500 border-b">
+                      <tr>
+                        <th className="py-2">SKU</th>
+                        <th className="py-2">Producto</th>
+                        <th className="py-2 text-right">Cantidad</th>
+                        <th className="py-2 text-right">Kilos</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pedido.map((p) => (
+                        <tr key={p.articulo} className="border-b border-gray-100">
+                          <td className="py-1.5 font-mono text-xs">{p.articulo}</td>
+                          <td className="py-1.5">{p.descripcion}</td>
+                          <td className="py-1.5 text-right">{num(p.c)}</td>
+                          <td className="py-1.5 text-right">{nf1.format(p.kg)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="font-semibold">
+                      <tr className="border-t-2">
+                        <td className="py-2" colSpan={2}>
+                          Total ({pedido.length} SKU)
+                        </td>
+                        <td className="py-2 text-right">{num(totalUnid)}</td>
+                        <td className="py-2 text-right text-brand">{nf1.format(totalKilos)} kg</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                )}
+              </div>
+            </div>
+            <div className="p-4 border-t flex justify-end gap-2 no-print">
+              <button type="button" onClick={() => setVerResumen(false)} className="btn-ghost">
+                Cerrar
+              </button>
+              <button type="button" onClick={() => window.print()} className="btn-ghost">
+                Imprimir / PDF
+              </button>
+              <button formAction={enviarALogistica} className="btn-primary">
+                Enviar a logística
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </form>
   );
 }
