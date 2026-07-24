@@ -4,7 +4,12 @@ import { useState } from "react";
 import { ESTADOS } from "@/lib/types";
 import type { EstadoAsignacion, Rol } from "@/lib/types";
 import { num, nf1 } from "@/lib/format";
-import { marcarDespachado, confirmarRecepcion, liberar } from "@/app/(app)/abastecimiento/actions";
+import {
+  marcarDespachado,
+  confirmarRecepcion,
+  liberar,
+  eliminarPedido,
+} from "@/app/(app)/abastecimiento/actions";
 
 export interface Linea {
   articulo: string;
@@ -90,6 +95,21 @@ export default function PedidoCard({
         )}
         {g.estado === "liberado" && (
           <span className="text-xs text-green-600 self-center">✓ Producto disponible en bodega</span>
+        )}
+        {(rol === "admin" || rol === "planeacion") && (
+          <form action={eliminarPedido} className="ml-auto">
+            <input type="hidden" name="periodo" value={g.periodo} />
+            <input type="hidden" name="bodega_id" value={g.bodega_id} />
+            <button
+              className="btn text-xs border border-red-200 text-red-600 hover:bg-red-50"
+              onClick={(e) => {
+                if (!confirm(`¿Eliminar el pedido de ${g.bodega} (${g.periodo.slice(0, 7)})? Esta acción no se puede deshacer.`))
+                  e.preventDefault();
+              }}
+            >
+              Eliminar
+            </button>
+          </form>
         )}
       </div>
 

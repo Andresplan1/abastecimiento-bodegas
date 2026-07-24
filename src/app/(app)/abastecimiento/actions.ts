@@ -14,6 +14,23 @@ async function ctx() {
   return { supabase, user, perfil: perfil as { rol: string; bodega_id: number | null } };
 }
 
+// Administrador / planeación: elimina un pedido completo (periodo + bodega).
+// Útil para borrar traslados de prueba.
+export async function eliminarPedido(formData: FormData) {
+  const { supabase, perfil } = await ctx();
+  if (!["admin", "planeacion"].includes(perfil.rol)) throw new Error("No autorizado");
+  const periodo = String(formData.get("periodo"));
+  const bodegaId = Number(formData.get("bodega_id"));
+  const { error } = await supabase
+    .from("asignaciones")
+    .delete()
+    .eq("periodo", periodo)
+    .eq("bodega_id", bodegaId);
+  if (error) throw new Error(error.message);
+  revalidatePath("/abastecimiento");
+  revalidatePath("/planeacion/traslados");
+}
+
 // Logística: marca el despacho y notifica a vendedores + jefe de bodega.
 export async function marcarDespachado(formData: FormData) {
   const { supabase, user, perfil } = await ctx();
