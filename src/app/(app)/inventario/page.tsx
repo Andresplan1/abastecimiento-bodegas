@@ -13,7 +13,7 @@ export default async function InventarioPage({
 }: {
   searchParams: { bodega?: string };
 }) {
-  const profile = await requireProfile();
+  await requireProfile();
   const supabase = createClient();
 
   const { data: bodegasData } = await supabase.from("bodegas").select("*").order("nombre");
@@ -40,7 +40,6 @@ export default async function InventarioPage({
     .eq("fecha_snapshot", fecha);
   const valorTotal = (costoData ?? []).reduce((a: number, r: any) => a + Number(r.costo_total ?? 0), 0);
 
-  const editable = profile.rol === "planeacion" || profile.rol === "admin";
   const bajoStock = filas.filter((f) => f.dias_inventario !== null && f.dias_inventario < 15).length;
 
   return (
@@ -48,7 +47,7 @@ export default async function InventarioPage({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Inventario y días de inventario</h1>
-          <p className="text-gray-500 text-sm">Snapshot al {fecha}. {editable ? "Puedes editar las cantidades." : ""}</p>
+          <p className="text-gray-500 text-sm">Solo consulta. Snapshot al {fecha}.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {bodegas.map((b) => (
@@ -73,7 +72,7 @@ export default async function InventarioPage({
       </div>
 
       <SectionCard titulo="Detalle por producto">
-        <InventarioTabla filas={filas} editable={editable} fecha={fecha} />
+        <InventarioTabla filas={filas} editable={false} fecha={fecha} />
       </SectionCard>
     </div>
   );
