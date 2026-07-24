@@ -94,11 +94,15 @@ async function main() {
       ciudad_entrega: r.ciudad_entrega,
       zona: r.zona,
       departamento: r.departamento,
+      unidad_negocio: r.unidad_negocio,
       cantidad: n(r.cantidad),
       galones: n(r.galones),
       venta_neta: n(r.venta_neta),
     }))
     .filter((r) => r.bodega_id);
+  // Idempotente: se vacía la tabla antes de recargar (evita duplicados al re-importar).
+  console.log("   (limpiando ventas_mensuales previas…)");
+  await sb.from("ventas_mensuales").delete().gte("id", 0);
   await insertBatched("ventas_mensuales", ventas, 1000);
 
   console.log("→ Cargando inventario…");

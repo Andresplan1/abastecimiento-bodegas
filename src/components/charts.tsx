@@ -87,6 +87,42 @@ export function Dona({
   );
 }
 
+export function BarrasBodegas({
+  data,
+  color = "#0e5a8a",
+}: {
+  data: { nombre: string; valor: number }[];
+  color?: string;
+}) {
+  const d = data.map((r) => ({ nombre: r.nombre, valor: Number(r.valor) }));
+  return (
+    <ResponsiveContainer width="100%" height={Math.max(220, d.length * 34)}>
+      <BarChart data={d} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 4 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" horizontal={false} />
+        <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={(v) => num(v)} />
+        <YAxis type="category" dataKey="nombre" tick={{ fontSize: 11 }} width={130} />
+        <Tooltip formatter={(v: number) => num(v)} />
+        <Bar dataKey="valor" fill={color} radius={[0, 4, 4, 0]} />
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
+export function LineaPorc({ data }: { data: { periodo: string; pct: number }[] }) {
+  const d = data.map((r) => ({ mes: mesCorto(r.periodo), pct: Number(r.pct) }));
+  return (
+    <ResponsiveContainer width="100%" height={280}>
+      <LineChart data={d} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" />
+        <XAxis dataKey="mes" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
+        <YAxis tick={{ fontSize: 11 }} width={40} tickFormatter={(v) => `${v}%`} domain={[0, "auto"]} />
+        <Tooltip formatter={(v: number) => `${v}%`} />
+        <Line type="monotone" dataKey="pct" stroke="#f59e0b" strokeWidth={2} dot={false} />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
 export function BarrasCiudad({
   data,
 }: {

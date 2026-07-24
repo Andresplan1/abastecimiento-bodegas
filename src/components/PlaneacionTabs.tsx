@@ -7,6 +7,7 @@ const TABS = [
   { href: "/planeacion", label: "Abastecimiento" },
   { href: "/planeacion/origen", label: "Origen: satélite vs Ibagué" },
   { href: "/planeacion/traslados", label: "Progreso de traslados" },
+  { href: "/planeacion/devolver", label: "Devolver (baja rotación)" },
   { href: "/planeacion/clientes", label: "Clientes exclusivos Ibagué" },
 ];
 
