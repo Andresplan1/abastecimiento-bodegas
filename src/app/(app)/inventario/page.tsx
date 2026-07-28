@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import type { Bodega } from "@/lib/types";
 import { Kpi, SectionCard } from "@/components/ui";
 import InventarioTabla from "@/components/InventarioTabla";
+import SyncInventarioBtn from "@/components/SyncInventarioBtn";
 import Link from "next/link";
 import { num, money } from "@/lib/format";
 
@@ -13,7 +14,7 @@ export default async function InventarioPage({
 }: {
   searchParams: { bodega?: string };
 }) {
-  await requireProfile();
+  const profile = await requireProfile();
   const supabase = createClient();
 
   const { data: bodegasData } = await supabase.from("bodegas").select("*").order("nombre");
@@ -42,12 +43,34 @@ export default async function InventarioPage({
 
   const bajoStock = filas.filter((f) => f.dias_inventario !== null && f.dias_inventario < 15).length;
 
+  const { data: syncData } = await supabase
+    .from("sync_log")
+    .select("archivo, fecha_snapshot, exito, error, created_at")
+    .order("created_at", { ascending: false })
+    .limit(1);
+  const ultSync = syncData?.[0] as any;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Inventario y días de inventario</h1>
-          <p className="text-gray-500 text-sm">Solo consulta. Snapshot al {fecha}.</p>
+          <p className="text-gray-500 text-sm">
+            Solo consulta. Inventario al {fecha}.
+            {ultSync?.exito && (
+              <span className="text-green-600">
+                {" "}· sincronizado desde Drive ({new Date(ultSync.created_at).toLocaleString("es-CO")})
+              </span>
+            )}
+            {ultSync && !ultSync.exito && (
+              <span className="text-red-600"> · última sincronización falló: {ultSync.error}</span>
+            )}
+          </p>
+          {profile.rol === "admin" && (
+            <div className="mt-2">
+              <SyncInventarioBtn />
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {bodegas.map((b) => (
