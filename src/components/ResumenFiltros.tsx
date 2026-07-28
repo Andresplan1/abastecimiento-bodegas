@@ -1,17 +1,16 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import type { Bodega } from "@/lib/types";
 
 const MESES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
   "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
 ];
 
-export default function ResumenFiltros({ bodegas, anios }: { bodegas: Bodega[]; anios: number[] }) {
+export default function ResumenFiltros({ canales, anios }: { canales: string[]; anios: number[] }) {
   const router = useRouter();
   const sp = useSearchParams();
-  const bodega = sp.get("bodega") ?? "";
+  const canal = sp.get("canal") ?? "DIRECTA RETAIL";
   const anio = sp.get("anio") ?? "";
   const mes = sp.get("mes") ?? "";
 
@@ -25,12 +24,12 @@ export default function ResumenFiltros({ bodegas, anios }: { bodegas: Bodega[]; 
   return (
     <div className="flex flex-wrap gap-3">
       <div>
-        <label className="label">Bodega</label>
-        <select className="input min-w-[190px]" value={bodega} onChange={(e) => set("bodega", e.target.value)}>
-          <option value="">Todas las externas</option>
-          {bodegas.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.nombre}
+        <label className="label">Canal</label>
+        <select className="input min-w-[170px]" value={canal} onChange={(e) => set("canal", e.target.value)}>
+          <option value="TODOS">Todos los canales</option>
+          {canales.map((c) => (
+            <option key={c} value={c}>
+              {c}
             </option>
           ))}
         </select>

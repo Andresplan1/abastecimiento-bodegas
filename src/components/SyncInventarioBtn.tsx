@@ -3,7 +3,13 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-export default function SyncInventarioBtn() {
+export default function SyncInventarioBtn({
+  endpoint = "/api/sync-inventario",
+  label = "Sincronizar desde Drive",
+}: {
+  endpoint?: string;
+  label?: string;
+}) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -12,7 +18,7 @@ export default function SyncInventarioBtn() {
     setLoading(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/sync-inventario", { method: "POST" });
+      const res = await fetch(endpoint, { method: "POST" });
       const j = await res.json();
       if (j.ok) {
         setMsg(`✓ Actualizado (${j.filas} ítems) desde ${j.archivo}`);
@@ -30,7 +36,7 @@ export default function SyncInventarioBtn() {
   return (
     <div className="flex items-center gap-2">
       <button onClick={sync} disabled={loading} className="btn-ghost text-xs">
-        {loading ? "Sincronizando…" : "Sincronizar desde Drive"}
+        {loading ? "Sincronizando…" : label}
       </button>
       {msg && <span className="text-xs text-gray-500">{msg}</span>}
     </div>

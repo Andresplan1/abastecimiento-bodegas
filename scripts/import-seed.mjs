@@ -175,6 +175,27 @@ async function main() {
   await sb.from("despachos_mensuales").delete().gte("id", 0);
   await insertBatched("despachos_mensuales", despachos, 1000);
 
+  // Despachos reales (hoja Seguimiento de Entrega). Opcional: solo si existe el CSV.
+  try {
+    const dreales = readCsv("despachos_reales.csv").map((r) => ({
+      periodo: r.periodo,
+      origen: r.origen,
+      tipo_origen: r.tipo_origen,
+      ciudad_bodega: r.ciudad_bodega,
+      canal: r.canal,
+      ciudad_entrega: r.ciudad_entrega,
+      num_despachos: n(r.num_despachos),
+      kilos: n(r.kilos),
+      tarifa: n(r.tarifa),
+      unidades: n(r.unidades),
+    }));
+    console.log("→ Cargando despachos reales…");
+    await sb.from("despachos_reales").delete().gte("id", 0);
+    await insertBatched("despachos_reales", dreales, 1000);
+  } catch (e) {
+    console.log("   (despachos_reales.csv no encontrado, se omite)");
+  }
+
   console.log("\n✅ Carga completada.");
 }
 

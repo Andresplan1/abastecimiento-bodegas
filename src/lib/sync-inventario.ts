@@ -83,6 +83,145 @@ const nnum = (v: any) => {
   return Number.isFinite(x) ? x : 0;
 };
 
+// Descarga un archivo específico de Drive por id (Google Sheet -> exporta a xlsx).
+async function descargarPorId(fileId: string): Promise<{ nombre: string; buf: Buffer }> {
+  const drive = driveClient();
+  const meta = await drive.files.get({ fileId, fields: "name,mimeType", supportsAllDrives: true });
+  const mime = meta.data.mimeType || "";
+  let buf: Buffer;
+  if (mime === "application/vnd.google-apps.spreadsheet") {
+    const exp = await drive.files.export(
+      { fileId, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+      { responseType: "arraybuffer" }
+    );
+    buf = Buffer.from(exp.data as ArrayBuffer);
+  } else {
+    const dl = await drive.files.get(
+      { fileId, alt: "media", supportsAllDrives: true },
+      { responseType: "arraybuffer" }
+    );
+    buf = Buffer.from(dl.data as ArrayBuffer);
+  }
+  return { nombre: meta.data.name || "despachos.xlsx", buf };
+}
+
+async function filasDeHoja(buf: Buffer, nombreHoja: string): Promise<any[]> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as any);
+  const ws = wb.getWorksheet(nombreHoja) ?? wb.worksheets[0];
+  if (!ws) throw new Error("El archivo no tiene hojas legibles");
+  const headers: string[] = [];
+  ws.getRow(1).eachCell({ includeEmpty: true }, (cell, col) => {
+    headers[col] = String(cell.value ?? "").trim();
+  });
+  const rows: any[] = [];
+  ws.eachRow((row, rowNumber) => {
+    if (rowNumber === 1) return;
+    const obj: any = {};
+    row.eachCell({ includeEmpty: true }, (cell, col) => {
+      let v: any = cell.value;
+      if (v && typeof v === "object" && "result" in v) v = (v as any).result;
+      if (v && typeof v === "object" && "text" in v) v = (v as any).text;
+      obj[headers[col]] = v;
+    });
+    rows.push(obj);
+  });
+  return rows;
+}
+
+const DESP_TAB = "(PRO-F-04) DespachosProlub";
+const EXT_ORIGENES = new Set([
+  "CONSIGNACION BOGOTA",
+  "BODEGA MOSQUERA",
+  "BOGOTA",
+  "CONSIGNACION CALI",
+  "BODEGA CALI",
+  "BODEGA BARRANQUILLA",
+  "BODEGA MEDELLIN",
+]);
+function ciudadBodega(o: string): string {
+  const u = o.toUpperCase();
+  if (u.includes("IBAGUE")) return "Ibagué";
+  if (u.includes("BOGOTA") || u.includes("MOSQUERA")) return "Bogotá";
+  if (u.includes("CALI")) return "Cali";
+  if (u.includes("BARRANQUILLA")) return "Barranquilla";
+  if (u.includes("MEDELLIN")) return "Medellín";
+  return o;
+}
+function periodoDe(v: any): string | null {
+  let dt: Date | null = null;
+  if (v instanceof Date) dt = v;
+  else if (typeof v === "string") {
+    const m = v.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/); // DD-MM-YYYY
+    if (m) dt = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+    else {
+      const d = new Date(v);
+      if (!isNaN(d.getTime())) dt = d;
+    }
+  }
+  if (!dt || isNaN(dt.getTime())) return null;
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
+export async function sincronizarDespachos(): Promise<SyncResult> {
+  const admin = createAdminClient();
+  const fecha = fechaBogota();
+  try {
+    const fileId = process.env.DRIVE_DESPACHOS_FILE_ID;
+    if (!fileId) throw new Error("Falta DRIVE_DESPACHOS_FILE_ID");
+    const { nombre, buf } = await descargarPorId(fileId);
+    const rows = await filasDeHoja(buf, DESP_TAB);
+
+    const agg = new Map<string, any>();
+    for (const r of rows) {
+      const periodo = periodoDe(r["FECHA"]);
+      if (!periodo) continue;
+      const origen = String(r["ORIGEN"] ?? "").trim();
+      if (!origen) continue;
+      const canal = String(r["CANAL2"] ?? "").trim();
+      const es_ext = EXT_ORIGENES.has(origen);
+      const tipo = es_ext ? "ext" : origen.toUpperCase().includes("IBAGUE") ? "principal" : "otra";
+      const ciudad_entrega = String(r["CIUDAD DE ENTREGA"] ?? "").trim();
+      const key = `${periodo}|${origen}|${canal}|${ciudad_entrega}`;
+      const cur = agg.get(key) ?? {
+        periodo,
+        origen,
+        tipo_origen: tipo,
+        ciudad_bodega: ciudadBodega(origen),
+        canal,
+        ciudad_entrega,
+        num_despachos: 0,
+        kilos: 0,
+        tarifa: 0,
+        unidades: 0,
+      };
+      cur.num_despachos += 1;
+      cur.kilos += nnum(r["KILOS"]);
+      cur.tarifa += nnum(r["TARIFA"]);
+      cur.unidades += nnum(r["UNIDADES"]);
+      agg.set(key, cur);
+    }
+    const filas = Array.from(agg.values());
+    await admin.from("despachos_reales").delete().gte("id", 0);
+    for (let i = 0; i < filas.length; i += 500) {
+      const { error } = await admin.from("despachos_reales").insert(filas.slice(i, i + 500));
+      if (error) throw new Error(`despachos_reales: ${error.message}`);
+    }
+    await admin.from("sync_log").insert({
+      fuente: "drive-despachos",
+      archivo: nombre,
+      fecha_snapshot: fecha,
+      filas: filas.length,
+      exito: true,
+    });
+    return { ok: true, archivo: nombre, fecha, filas: filas.length };
+  } catch (e: any) {
+    const msg = e?.message ?? "Error desconocido";
+    await admin.from("sync_log").insert({ fuente: "drive-despachos", fecha_snapshot: fecha, filas: 0, exito: false, error: msg });
+    return { ok: false, error: msg };
+  }
+}
+
 export interface SyncResult {
   ok: boolean;
   archivo?: string;

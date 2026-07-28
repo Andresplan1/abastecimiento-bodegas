@@ -3,6 +3,10 @@
     {
       "path": "/api/sync-inventario",
       "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/sync-despachos",
+      "schedule": "30 12 * * *"
     }
   ]
 }

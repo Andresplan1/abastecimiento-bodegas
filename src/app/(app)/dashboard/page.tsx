@@ -1,8 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
-import type { Bodega } from "@/lib/types";
 import { Kpi, SectionCard } from "@/components/ui";
-import { Dona, BarrasBodegas, BarrasDespachosMes } from "@/components/charts";
+import { Dona, BarrasDespachosMes } from "@/components/charts";
 import ResumenFiltros from "@/components/ResumenFiltros";
+import SyncInventarioBtn from "@/components/SyncInventarioBtn";
 import { num, money, pct, nf1 } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -10,18 +10,12 @@ export const dynamic = "force-dynamic";
 export default async function ResumenPage({
   searchParams,
 }: {
-  searchParams: { bodega?: string; anio?: string; mes?: string };
+  searchParams: { canal?: string; anio?: string; mes?: string };
 }) {
   const supabase = createClient();
 
-  const { data: bodegasData } = await supabase
-    .from("bodegas")
-    .select("*")
-    .eq("es_externa", true)
-    .order("nombre");
-  const bodegas = (bodegasData ?? []) as Bodega[];
-
-  const bodegaId = Number(searchParams.bodega) || null;
+  const canalSel = searchParams.canal ?? "DIRECTA RETAIL";
+  const pCanal = canalSel === "TODOS" ? "" : canalSel;
   const anio = searchParams.anio ? Number(searchParams.anio) : null;
   const mes = searchParams.mes ? Number(searchParams.mes) : null;
 
@@ -38,86 +32,174 @@ export default async function ResumenPage({
     }
   }
   const anioActual = new Date().getFullYear();
-  const anios = [anioActual, anioActual - 1, anioActual - 2];
+  const anios = [anioActual, anioActual - 1];
 
-  const [desSplit, mensual, desBodega, valorInv, devolver, resumen] = await Promise.all([
-    supabase.rpc("rpc_despachos_split", { p_bodega: bodegaId, p_desde: desde, p_hasta: hasta }),
-    supabase.rpc("rpc_despachos_mensual_split", { p_bodega: bodegaId, p_desde: desde, p_hasta: hasta }),
-    supabase.rpc("rpc_despachos_por_bodega", { p_desde: desde, p_hasta: hasta }),
+  const [split, mensual, porOrigen, canales, valorInv, devolver] = await Promise.all([
+    supabase.rpc("rpc_dreales_split", { p_canal: pCanal, p_desde: desde, p_hasta: hasta }),
+    supabase.rpc("rpc_dreales_mensual", { p_canal: pCanal, p_desde: desde, p_hasta: hasta }),
+    supabase.rpc("rpc_dreales_por_origen", { p_canal: pCanal, p_desde: desde, p_hasta: hasta }),
+    supabase.rpc("rpc_dreales_canales", {}),
     supabase.rpc("rpc_valor_inventario_externas", {}),
-    supabase.rpc("rpc_devolver", { p_meses: 8, p_bodega: bodegaId }),
-    supabase.rpc("rpc_resumen_bodegas", { p_desde: desde, p_hasta: hasta }),
+    supabase.rpc("rpc_devolver", { p_meses: 8, p_bodega: null }),
   ]);
 
-  if (desSplit.error || mensual.error) {
+  if (split.error) {
     return (
       <SectionCard titulo="Pendiente de migración">
         <p className="text-sm text-gray-600">
-          Ejecuta <code>2026-07_despachos.sql</code> (actualizado) en Supabase y recarga los datos
+          Ejecuta <code>2026-07_despachos_reales.sql</code> en Supabase y recarga los datos
           (<code>npm run import-seed</code>).
         </p>
       </SectionCard>
     );
   }
 
-  const d = (desSplit.data?.[0] ?? { despachos_externa: 0, despachos_ibague: 0 }) as any;
-  const desExt = Number(d.despachos_externa);
-  const desIba = Number(d.despachos_ibague);
-  const desTotal = desExt + desIba;
-  const pctDesExt = desTotal > 0 ? (desExt / desTotal) * 100 : 0;
-  const meses = (mensual.data ?? []).filter((r: any) => Number(r.desp_externa) + Number(r.desp_ibague) > 0).length || 1;
-  const promMes = desExt / meses;
+  const s = (split.data?.[0] ?? {}) as any;
+  const dExt = Number(s.desp_externa ?? 0);
+  const dIba = Number(s.desp_ibague ?? 0);
+  const dTot = dExt + dIba;
+  const pctDesp = dTot > 0 ? (dExt / dTot) * 100 : 0;
+  const kExt = Number(s.kilos_externa ?? 0);
+  const kIba = Number(s.kilos_ibague ?? 0);
+  const kTot = kExt + kIba;
+  const pctKg = kTot > 0 ? (kExt / kTot) * 100 : 0;
+  const fleteTot = Number(s.tarifa_externa ?? 0) + Number(s.tarifa_ibague ?? 0);
 
-  const despPorBodega = new Map<number, number>();
-  (desBodega.data ?? []).forEach((r: any) => despPorBodega.set(r.bodega_id, Number(r.num_despachos)));
+  const canalesList = (canales.data ?? []).map((c: any) => c.canal);
 
-  const invPorBodega = new Map<number, number>();
-  (valorInv.data ?? []).forEach((r: any) => invPorBodega.set(r.bodega_id, Number(r.valor)));
+  // Rol (para el botón de sincronización) y última sincronización de despachos
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  let esAdmin = false;
+  if (user) {
+    const { data: perfil } = await supabase.from("profiles").select("rol").eq("id", user.id).single();
+    esAdmin = perfil?.rol === "admin";
+  }
+  const { data: syncD } = await supabase
+    .from("sync_log")
+    .select("created_at, exito, error")
+    .eq("fuente", "drive-despachos")
+    .order("created_at", { ascending: false })
+    .limit(1);
+  const ultSyncD = syncD?.[0] as any;
 
+  // Almacenamiento (inventario actual)
+  const invPorBodega = new Map<number, { nombre: string; valor: number }>();
+  (valorInv.data ?? []).forEach((r: any) =>
+    invPorBodega.set(r.bodega_id, { nombre: r.nombre, valor: Number(r.valor) })
+  );
   const sinRotValor = new Map<number, number>();
   const sinRotSkus = new Map<number, number>();
   (devolver.data ?? []).forEach((r: any) => {
     sinRotValor.set(r.bodega_id, (sinRotValor.get(r.bodega_id) ?? 0) + Number(r.valor ?? 0));
     sinRotSkus.set(r.bodega_id, (sinRotSkus.get(r.bodega_id) ?? 0) + 1);
   });
+  const valorInvTotal = Array.from(invPorBodega.values()).reduce((a, b) => a + b.valor, 0);
+  const sinRotValorTotal = Array.from(sinRotValor.values()).reduce((a, b) => a + b, 0);
+  const sinRotSkusTotal = Array.from(sinRotSkus.values()).reduce((a, b) => a + b, 0);
 
-  const externas = bodegas.filter((b) => !bodegaId || b.id === bodegaId);
-  const ventaPorBodega = new Map<number, number>();
-  (resumen.data ?? []).forEach((r: any) => ventaPorBodega.set(r.bodega_id, Number(r.venta_neta)));
-
-  const valorInvTotal = externas.reduce((a, b) => a + (invPorBodega.get(b.id) ?? 0), 0);
-  const sinRotValorTotal = externas.reduce((a, b) => a + (sinRotValor.get(b.id) ?? 0), 0);
-  const sinRotSkusTotal = externas.reduce((a, b) => a + (sinRotSkus.get(b.id) ?? 0), 0);
-
-  const barras = externas.map((b) => ({ nombre: b.nombre, valor: despPorBodega.get(b.id) ?? 0 }));
-  const bodegaSel = bodegas.find((b) => b.id === bodegaId);
-  const etiqueta = bodegaSel ? bodegaSel.nombre : "bodegas externas";
   const periodoTxt = anio ? (mes ? `${anio}-${String(mes).padStart(2, "0")}` : `${anio}`) : "todo el histórico";
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
         <p className="text-sm text-gray-500 max-w-2xl">
-          Indicadores para dirección: <b>¿se están usando las bodegas externas</b> (despachos a clientes) y{" "}
-          <b>¿vale la pena seguir pagando el almacenamiento?</b> Filtro actual: <b>{etiqueta}</b> · {periodoTxt}.
+          Indicadores para dirección con <b>datos reales de despacho</b> (hoja Seguimiento de Entrega):
+          ¿se están usando las bodegas externas y vale la pena el almacenamiento? Canal: <b>{canalSel === "TODOS" ? "todos" : canalSel}</b> · {periodoTxt}.
         </p>
-        <ResumenFiltros bodegas={bodegas} anios={anios} />
+        <ResumenFiltros canales={canalesList} anios={anios} />
       </div>
 
-      {/* 1. Uso de las bodegas: despachos */}
+      {esAdmin && (
+        <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500">
+          <SyncInventarioBtn endpoint="/api/sync-despachos" label="Sincronizar despachos desde Drive" />
+          {ultSyncD?.exito && (
+            <span className="text-green-600">
+              Despachos sincronizados: {new Date(ultSyncD.created_at).toLocaleString("es-CO")}
+            </span>
+          )}
+          {ultSyncD && !ultSyncD.exito && <span className="text-red-600">Última sync falló: {ultSyncD.error}</span>}
+        </div>
+      )}
+
+      {/* 1. Despachos reales */}
       <div>
         <h3 className="text-sm font-semibold text-gray-700 mb-2">
-          1. ¿Se usan las bodegas? — Despachos (envíos a clientes)
+          1. Uso de las bodegas externas — despachos reales (envíos)
         </h3>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <Kpi titulo={`Despachos desde ${etiqueta}`} valor={num(desExt)} color="text-rojo" sub="envíos a clientes" />
-          <Kpi titulo="Despachos desde Planta Ibagué" valor={num(desIba)} />
-          <Kpi titulo="% de despachos desde externas" valor={pct(pctDesExt)} color="text-rojo" />
-          <Kpi titulo="Promedio despachos/mes (externas)" valor={nf1.format(promMes)} />
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+          <Kpi titulo="Despachos desde externas" valor={num(dExt)} color="text-rojo" sub={`${pct(pctDesp)} del total`} />
+          <Kpi titulo="Despachos desde Ibagué" valor={num(dIba)} />
+          <Kpi titulo="Kilos reales desde externas" valor={nf1.format(kExt)} color="text-rojo" sub={`${pct(pctKg)} de los kilos`} />
+          <Kpi titulo="Kilos reales desde Ibagué" valor={nf1.format(kIba)} />
+          <Kpi titulo="% de despachos desde externas" valor={pct(pctDesp)} color="text-rojo" />
+          <Kpi titulo="Flete total (tarifa)" valor={money(fleteTot)} />
+        </div>
+        <div className="mt-3 text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-3">
+          <b>Contraste con el estimado anterior:</b> antes estimábamos ~31,7% de los despachos RETAIL desde externas
+          y ~7% de los kilos. Con los <b>despachos reales</b> es <b>{pct(pctDesp)}</b> de los envíos y{" "}
+          <b>{pct(pctKg)}</b> de los kilos: las bodegas externas se usan bastante más de lo que sugería el estimado.
         </div>
       </div>
 
-      {/* 2. Almacenamiento: ¿vale la pena? */}
+      <div className="grid lg:grid-cols-3 gap-5">
+        <div className="lg:col-span-2">
+          <SectionCard
+            titulo="Despachos reales por mes"
+            desc="Envíos mensuales desde bodegas externas (rojo) y Planta Ibagué (morado). El número sobre cada barra es el total del mes. Fuente: hoja de Seguimiento de Entrega."
+          >
+            <BarrasDespachosMes data={(mensual.data ?? []) as any} />
+          </SectionCard>
+        </div>
+        <SectionCard titulo="Reparto de despachos" desc="Del total de envíos, cuántos salieron de externas vs Ibagué.">
+          <Dona externa={dExt} ibague={dIba} />
+        </SectionCard>
+      </div>
+
+      <SectionCard
+        titulo="Despachos reales por origen"
+        desc="Cada origen tal como aparece en la hoja de despachos (Planta Ibagué, consignaciones y bodegas externas), con sus envíos, kilos reales y flete."
+      >
+        <div className="overflow-auto">
+          <table className="w-full text-sm">
+            <thead className="text-left text-gray-500 border-b">
+              <tr>
+                <th className="py-2">Origen</th>
+                <th className="py-2">Tipo</th>
+                <th className="py-2 text-right">Despachos</th>
+                <th className="py-2 text-right">Kilos</th>
+                <th className="py-2 text-right">Flete</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(porOrigen.data ?? []).map((r: any) => (
+                <tr key={r.origen} className="border-b border-gray-50">
+                  <td className="py-1.5 font-medium">{r.origen}</td>
+                  <td className="py-1.5">
+                    <span
+                      className={`badge ${
+                        r.tipo_origen === "ext"
+                          ? "bg-rojo/10 text-rojo"
+                          : r.tipo_origen === "principal"
+                          ? "bg-brand/10 text-brand"
+                          : "bg-gray-100 text-gray-500"
+                      }`}
+                    >
+                      {r.tipo_origen === "ext" ? "Externa" : r.tipo_origen === "principal" ? "Ibagué" : "Otra"}
+                    </span>
+                  </td>
+                  <td className="py-1.5 text-right">{num(r.num_despachos)}</td>
+                  <td className="py-1.5 text-right">{nf1.format(Number(r.kilos))}</td>
+                  <td className="py-1.5 text-right">{money(r.tarifa)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </SectionCard>
+
+      {/* 2. Almacenamiento */}
       <div>
         <h3 className="text-sm font-semibold text-gray-700 mb-2">
           2. ¿Vale la pena el almacenamiento? — Inventario actual en externas
@@ -129,57 +211,27 @@ export default async function ResumenPage({
         </div>
       </div>
 
-      {/* Gráficos */}
-      <div className="grid lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2">
-          <SectionCard
-            titulo="Despachos por mes (histórico)"
-            desc="Envíos mensuales desde bodegas externas (rojo) y Planta Ibagué (morado). El número sobre cada barra es el total del mes. Sirve para ver si las externas ganan o pierden participación en el tiempo."
-          >
-            <BarrasDespachosMes data={(mensual.data ?? []) as any} />
-          </SectionCard>
-        </div>
-        <SectionCard
-          titulo="Reparto de despachos"
-          desc="Del total de envíos del período, cuántos salieron de bodegas externas vs Planta Ibagué."
-        >
-          <Dona externa={desExt} ibague={desIba} />
-        </SectionCard>
-      </div>
-
       <SectionCard
-        titulo="Despachos por bodega externa"
-        desc="Número de envíos que hizo cada bodega externa. Una bodega con muy pocos despachos frente a lo que cuesta almacenar allí es candidata a revisar."
-      >
-        <BarrasBodegas data={barras} color="#D40024" />
-      </SectionCard>
-
-      {/* Diagnóstico por bodega */}
-      <SectionCard
-        titulo="Diagnóstico por bodega externa"
-        desc="Resumen por bodega: cuánto movió (despachos y venta), cuánto tiene almacenado hoy y cuánto de eso no ha rotado en 8 meses."
+        titulo="Inventario por bodega externa"
+        desc="Valor almacenado hoy en cada bodega y cuánto de eso no ha rotado en 8 meses (candidato a devolver)."
       >
         <div className="overflow-auto">
           <table className="w-full text-sm">
             <thead className="text-left text-gray-500 border-b">
               <tr>
                 <th className="py-2">Bodega</th>
-                <th className="py-2 text-right">Despachos</th>
-                <th className="py-2 text-right">Venta neta</th>
                 <th className="py-2 text-right">Valor almacenado</th>
                 <th className="py-2 text-right">Sin rotación (8m)</th>
                 <th className="py-2 text-right">SKUs sin rotación</th>
               </tr>
             </thead>
             <tbody>
-              {externas.map((b) => (
-                <tr key={b.id} className="border-b border-gray-50">
+              {Array.from(invPorBodega.entries()).map(([id, b]) => (
+                <tr key={id} className="border-b border-gray-50">
                   <td className="py-1.5 font-medium">{b.nombre}</td>
-                  <td className="py-1.5 text-right text-rojo font-medium">{num(despPorBodega.get(b.id) ?? 0)}</td>
-                  <td className="py-1.5 text-right">{money(ventaPorBodega.get(b.id) ?? 0)}</td>
-                  <td className="py-1.5 text-right">{money(invPorBodega.get(b.id) ?? 0)}</td>
-                  <td className="py-1.5 text-right text-rojo">{money(sinRotValor.get(b.id) ?? 0)}</td>
-                  <td className="py-1.5 text-right">{num(sinRotSkus.get(b.id) ?? 0)}</td>
+                  <td className="py-1.5 text-right">{money(b.valor)}</td>
+                  <td className="py-1.5 text-right text-rojo">{money(sinRotValor.get(id) ?? 0)}</td>
+                  <td className="py-1.5 text-right">{num(sinRotSkus.get(id) ?? 0)}</td>
                 </tr>
               ))}
             </tbody>
