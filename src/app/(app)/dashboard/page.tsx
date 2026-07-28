@@ -1,8 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
 import { Kpi, SectionCard } from "@/components/ui";
 import { Dona, BarrasDespachosMes } from "@/components/charts";
-import ResumenFiltros from "@/components/ResumenFiltros";
+import DashFiltros from "@/components/DashFiltros";
 import SyncInventarioBtn from "@/components/SyncInventarioBtn";
+import type { Bodega } from "@/lib/types";
 import { num, money, pct, nf1 } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -10,9 +11,19 @@ export const dynamic = "force-dynamic";
 export default async function ResumenPage({
   searchParams,
 }: {
-  searchParams: { canal?: string; anio?: string; mes?: string };
+  searchParams: { canal?: string; bodega?: string; anio?: string; mes?: string };
 }) {
   const supabase = createClient();
+
+  const { data: bodegasData } = await supabase
+    .from("bodegas")
+    .select("*")
+    .eq("es_externa", true)
+    .order("nombre");
+  const bodegas = (bodegasData ?? []) as Bodega[];
+  const bodegaId = Number(searchParams.bodega) || null;
+  const bodegaSel = bodegas.find((b) => b.id === bodegaId);
+  const pCiudad = bodegaSel?.ciudad ?? null;
 
   const canalSel = searchParams.canal ?? "DIRECTA RETAIL";
   const pCanal = canalSel === "TODOS" ? "" : canalSel;
@@ -35,12 +46,12 @@ export default async function ResumenPage({
   const anios = [anioActual, anioActual - 1];
 
   const [split, mensual, porOrigen, canales, valorInv, devolver] = await Promise.all([
-    supabase.rpc("rpc_dreales_split", { p_canal: pCanal, p_desde: desde, p_hasta: hasta }),
-    supabase.rpc("rpc_dreales_mensual", { p_canal: pCanal, p_desde: desde, p_hasta: hasta }),
-    supabase.rpc("rpc_dreales_por_origen", { p_canal: pCanal, p_desde: desde, p_hasta: hasta }),
+    supabase.rpc("rpc_dreales_split", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
+    supabase.rpc("rpc_dreales_mensual", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
+    supabase.rpc("rpc_dreales_por_origen", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
     supabase.rpc("rpc_dreales_canales", {}),
     supabase.rpc("rpc_valor_inventario_externas", {}),
-    supabase.rpc("rpc_devolver", { p_meses: 8, p_bodega: null }),
+    supabase.rpc("rpc_devolver", { p_meses: 8, p_bodega: bodegaId }),
   ]);
 
   if (split.error) {
@@ -86,9 +97,9 @@ export default async function ResumenPage({
 
   // Almacenamiento (inventario actual)
   const invPorBodega = new Map<number, { nombre: string; valor: number }>();
-  (valorInv.data ?? []).forEach((r: any) =>
-    invPorBodega.set(r.bodega_id, { nombre: r.nombre, valor: Number(r.valor) })
-  );
+  (valorInv.data ?? [])
+    .filter((r: any) => !bodegaId || r.bodega_id === bodegaId)
+    .forEach((r: any) => invPorBodega.set(r.bodega_id, { nombre: r.nombre, valor: Number(r.valor) }));
   const sinRotValor = new Map<number, number>();
   const sinRotSkus = new Map<number, number>();
   (devolver.data ?? []).forEach((r: any) => {
@@ -106,9 +117,10 @@ export default async function ResumenPage({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
         <p className="text-sm text-gray-500 max-w-2xl">
           Indicadores para dirección con <b>datos reales de despacho</b> (hoja Seguimiento de Entrega):
-          ¿se están usando las bodegas externas y vale la pena el almacenamiento? Canal: <b>{canalSel === "TODOS" ? "todos" : canalSel}</b> · {periodoTxt}.
+          ¿se están usando las bodegas externas y vale la pena el almacenamiento? Canal:{" "}
+          <b>{canalSel === "TODOS" ? "todos" : canalSel}</b> · Bodega: <b>{bodegaSel ? bodegaSel.nombre : "todas"}</b> · {periodoTxt}.
         </p>
-        <ResumenFiltros canales={canalesList} anios={anios} />
+        <DashFiltros canales={canalesList} bodegas={bodegas} anios={anios} />
       </div>
 
       {esAdmin && (
