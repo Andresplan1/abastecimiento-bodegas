@@ -97,6 +97,8 @@ export default function PlaneacionTablaForm({
               <th className="py-2 px-3 text-right">Inv. satélite</th>
               <th className="py-2 px-3 text-right">Inv. propio A11-001<br /><span className="font-normal text-[10px]">(disponible)</span></th>
               <th className="py-2 px-3 text-right">Consumo prom/mes<br /><span className="font-normal text-[10px]">(zona)</span></th>
+              <th className="py-2 px-3 text-right">Días hoy</th>
+              <th className="py-2 px-3 text-right">Días c/ envío</th>
               <th className="py-2 px-3 text-right">A enviar (und)</th>
               <th className="py-2 px-3 text-right">Kilos</th>
             </tr>
@@ -106,6 +108,11 @@ export default function PlaneacionTablaForm({
               const c = cant[r.articulo] ?? 0;
               const kg = kilos(c, r.galones_por_unidad);
               const faltaPropio = c > r.inv_principal_disp;
+              const consumo = Number(r.consumo_mes_zona) || 0;
+              const diasHoy = consumo > 0 ? (r.inv_satelite / consumo) * 30 : null;
+              const diasEnvio = consumo > 0 ? ((r.inv_satelite + c) / consumo) * 30 : null;
+              const colorDias = (d: number | null) =>
+                d === null ? "text-gray-400" : d < 15 ? "text-red-600" : d < 30 ? "text-amber-600" : "text-green-600";
               return (
                 <tr key={r.articulo} className={`border-b border-gray-50 hover:bg-gray-50 ${matches(r) ? "" : "hidden"}`}>
                   <td className="py-1.5 px-3">
@@ -118,6 +125,12 @@ export default function PlaneacionTablaForm({
                     {num(r.inv_principal_disp)}
                   </td>
                   <td className="py-1.5 px-3 text-right">{nf1.format(r.consumo_mes_zona)}</td>
+                  <td className={`py-1.5 px-3 text-right ${colorDias(diasHoy)}`}>
+                    {diasHoy === null ? "—" : nf1.format(diasHoy)}
+                  </td>
+                  <td className={`py-1.5 px-3 text-right font-medium ${colorDias(diasEnvio)}`}>
+                    {diasEnvio === null ? "—" : nf1.format(diasEnvio)}
+                  </td>
                   <td className="py-1.5 px-3 text-right">
                     <input type="hidden" name={`sug::${r.articulo}`} value={Math.round(r.sugerido) || 0} />
                     <input
@@ -143,6 +156,8 @@ export default function PlaneacionTablaForm({
           <tfoot className="sticky bottom-0 bg-gray-100 font-semibold">
             <tr>
               <td className="py-2 px-3">Totales</td>
+              <td></td>
+              <td></td>
               <td></td>
               <td></td>
               <td></td>

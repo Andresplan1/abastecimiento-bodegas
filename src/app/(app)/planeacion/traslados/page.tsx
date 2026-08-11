@@ -14,6 +14,7 @@ export default async function TrasladosPage() {
     .select(
       "id, periodo, articulo, cantidad_asignada, cantidad_recibida, estado, bodega_id, bodegas(nombre), productos(descripcion, galones_por_unidad)"
     )
+    .eq("tipo", "abastecer")
     .order("periodo", { ascending: false })
     .order("bodega_id");
 

@@ -24,6 +24,7 @@ export interface Grupo {
   bodega: string;
   ciudad: string | null;
   estado: EstadoAsignacion;
+  tipo: "abastecer" | "devolver";
   totalCantidad: number;
   totalKilos: number;
   lineas: Linea[];
@@ -32,20 +33,38 @@ export interface Grupo {
 export default function PedidoCard({
   g,
   rol,
-  perfilBodegaId,
 }: {
   g: Grupo;
   rol: Rol;
-  perfilBodegaId: number | null;
+  perfilBodegaId?: number | null;
 }) {
   const [abierto, setAbierto] = useState(false);
   const est = ESTADOS[g.estado];
+  const dev = g.tipo === "devolver";
+
+  const puedeDespachar = ["logistica", "admin"].includes(rol);
+  const puedeRecibir = dev ? ["logistica", "planeacion", "admin"].includes(rol) : ["jefe_bodega", "admin"].includes(rol);
+
+  function Hidden() {
+    return (
+      <>
+        <input type="hidden" name="periodo" value={g.periodo} />
+        <input type="hidden" name="bodega_id" value={g.bodega_id} />
+        <input type="hidden" name="tipo" value={g.tipo} />
+      </>
+    );
+  }
 
   return (
-    <div className="card p-5">
-      <div className="flex items-start justify-between">
+    <div className={`card p-5 ${dev ? "border-amber-300" : ""}`}>
+      <div className="flex items-start justify-between gap-2">
         <div>
-          <p className="font-semibold text-gray-800">{g.bodega}</p>
+          <div className="flex items-center gap-2">
+            <p className="font-semibold text-gray-800">{g.bodega}</p>
+            <span className={`badge ${dev ? "bg-amber-100 text-amber-800" : "bg-brand/10 text-brand"}`}>
+              {dev ? "Devolución" : "Abastecimiento"}
+            </span>
+          </div>
           <p className="text-xs text-gray-500">
             {g.ciudad} · Periodo {g.periodo.slice(0, 7)}
           </p>
@@ -72,38 +91,36 @@ export default function PedidoCard({
         <button type="button" onClick={() => setAbierto(true)} className="btn-ghost text-xs">
           Ver detalle del pedido
         </button>
-        {(rol === "logistica" || rol === "admin") && g.estado === "asignado" && (
+        {puedeDespachar && g.estado === "asignado" && (
           <form action={marcarDespachado}>
-            <input type="hidden" name="periodo" value={g.periodo} />
-            <input type="hidden" name="bodega_id" value={g.bodega_id} />
-            <button className="btn-primary text-xs">Marcar despachado</button>
+            <Hidden />
+            <button className="btn-primary text-xs">{dev ? "Marcar recogido" : "Marcar despachado"}</button>
           </form>
         )}
-        {(rol === "jefe_bodega" || rol === "admin") && g.estado === "en_transito" && (
+        {puedeRecibir && g.estado === "en_transito" && (
           <form action={confirmarRecepcion}>
-            <input type="hidden" name="periodo" value={g.periodo} />
-            <input type="hidden" name="bodega_id" value={g.bodega_id} />
-            <button className="btn-primary text-xs">Confirmar recepción</button>
+            <Hidden />
+            <button className="btn-primary text-xs">{dev ? "Confirmar recepción en planta" : "Confirmar recepción"}</button>
           </form>
         )}
-        {(rol === "jefe_bodega" || rol === "admin") && g.estado === "recibido" && (
+        {puedeRecibir && g.estado === "recibido" && (
           <form action={liberar}>
-            <input type="hidden" name="periodo" value={g.periodo} />
-            <input type="hidden" name="bodega_id" value={g.bodega_id} />
-            <button className="btn-primary text-xs">Liberar producto</button>
+            <Hidden />
+            <button className="btn-primary text-xs">{dev ? "Cerrar devolución" : "Liberar producto"}</button>
           </form>
         )}
         {g.estado === "liberado" && (
-          <span className="text-xs text-green-600 self-center">✓ Producto disponible en bodega</span>
+          <span className="text-xs text-green-600 self-center">
+            {dev ? "✓ Devolución recibida en planta" : "✓ Producto disponible en bodega"}
+          </span>
         )}
         {(rol === "admin" || rol === "planeacion") && (
           <form action={eliminarPedido} className="ml-auto">
-            <input type="hidden" name="periodo" value={g.periodo} />
-            <input type="hidden" name="bodega_id" value={g.bodega_id} />
+            <Hidden />
             <button
               className="btn text-xs border border-red-200 text-red-600 hover:bg-red-50"
               onClick={(e) => {
-                if (!confirm(`¿Eliminar el pedido de ${g.bodega} (${g.periodo.slice(0, 7)})? Esta acción no se puede deshacer.`))
+                if (!confirm(`¿Eliminar este pedido de ${g.bodega} (${g.periodo.slice(0, 7)})? No se puede deshacer.`))
                   e.preventDefault();
               }}
             >
@@ -118,7 +135,9 @@ export default function PedidoCard({
           <div className="bg-white rounded-xl w-full max-w-2xl my-8 shadow-xl">
             <div className="printable">
               <div className="p-5 border-b">
-                <h3 className="text-lg font-bold text-gray-800">Pedido · {g.bodega}</h3>
+                <h3 className="text-lg font-bold text-gray-800">
+                  {dev ? "Devolución" : "Pedido"} · {g.bodega}
+                </h3>
                 <p className="text-sm text-gray-500">
                   {g.ciudad} · Periodo {g.periodo.slice(0, 7)} · {est.label}
                 </p>

@@ -20,7 +20,7 @@ export default async function AbastecimientoPage() {
   const { data } = await supabase
     .from("asignaciones")
     .select(
-      "periodo, bodega_id, estado, cantidad_asignada, articulo, bodegas(nombre, ciudad), productos(descripcion, galones_por_unidad)"
+      "periodo, bodega_id, estado, tipo, cantidad_asignada, articulo, bodegas(nombre, ciudad), productos(descripcion, galones_por_unidad)"
     )
     .neq("estado", "borrador")
     .order("periodo", { ascending: false });
@@ -33,7 +33,8 @@ export default async function AbastecimientoPage() {
   // Agrupar por periodo + bodega, con sus líneas y kilos
   const mapa = new Map<string, Grupo>();
   for (const f of filas) {
-    const key = `${f.periodo}__${f.bodega_id}`;
+    const tipo = f.tipo === "devolver" ? "devolver" : "abastecer";
+    const key = `${f.periodo}__${f.bodega_id}__${tipo}`;
     const g =
       mapa.get(key) ??
       ({
@@ -42,6 +43,7 @@ export default async function AbastecimientoPage() {
         bodega: f.bodegas?.nombre ?? "",
         ciudad: f.bodegas?.ciudad ?? null,
         estado: f.estado as EstadoAsignacion,
+        tipo,
         totalCantidad: 0,
         totalKilos: 0,
         lineas: [],
@@ -79,7 +81,7 @@ export default async function AbastecimientoPage() {
       <div className="grid md:grid-cols-2 gap-4">
         {grupos.map((g) => (
           <PedidoCard
-            key={g.periodo + g.bodega_id}
+            key={g.periodo + g.bodega_id + g.tipo}
             g={g}
             rol={profile.rol}
             perfilBodegaId={profile.bodega_id}

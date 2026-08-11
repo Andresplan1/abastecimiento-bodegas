@@ -33,7 +33,8 @@ export default async function PlaneacionPage({
       .from("asignaciones")
       .select("articulo, cantidad_asignada")
       .eq("bodega_id", bodegaId)
-      .eq("periodo", periodo),
+      .eq("periodo", periodo)
+      .eq("tipo", "abastecer"),
   ]);
 
   const asignadaPorArt = new Map<string, number>();

@@ -41,6 +41,7 @@ async function upsertLineas(
     periodo,
     bodega_id: bodegaId,
     articulo: l.articulo,
+    tipo: "abastecer",
     cantidad_sugerida: l.sugerida,
     cantidad_asignada: l.cantidad,
     estado,
@@ -51,7 +52,7 @@ async function upsertLineas(
   if (rows.length === 0) return;
   const { error } = await supabase
     .from("asignaciones")
-    .upsert(rows, { onConflict: "periodo,bodega_id,articulo" });
+    .upsert(rows, { onConflict: "periodo,bodega_id,articulo,tipo" });
   if (error) throw new Error(error.message);
 }
 
