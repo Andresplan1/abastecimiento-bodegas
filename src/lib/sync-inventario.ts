@@ -27,16 +27,26 @@ function fechaBogota(): string {
   return fmt.format(new Date());
 }
 
-function driveClient() {
+function googleAuth() {
   const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
   const key = (process.env.GOOGLE_PRIVATE_KEY || "").replace(/\\n/g, "\n");
   if (!email || !key) throw new Error("Faltan GOOGLE_SERVICE_ACCOUNT_EMAIL / GOOGLE_PRIVATE_KEY");
-  const auth = new google.auth.JWT({
+  return new google.auth.JWT({
     email,
     key,
-    scopes: ["https://www.googleapis.com/auth/drive.readonly"],
+    scopes: [
+      "https://www.googleapis.com/auth/drive.readonly",
+      "https://www.googleapis.com/auth/spreadsheets.readonly",
+    ],
   });
-  return google.drive({ version: "v3", auth });
+}
+
+function driveClient() {
+  return google.drive({ version: "v3", auth: googleAuth() });
+}
+
+function sheetsClient() {
+  return google.sheets({ version: "v4", auth: googleAuth() });
 }
 
 async function descargarArchivoReciente(): Promise<{ nombre: string; buf: Buffer }> {
@@ -151,7 +161,10 @@ function ciudadBodega(o: string): string {
 function periodoDe(v: any): string | null {
   let dt: Date | null = null;
   if (v instanceof Date) dt = v;
-  else if (typeof v === "string") {
+  else if (typeof v === "number" && v > 20000 && v < 80000) {
+    // Número de serie de fecha de Google/Excel (días desde 1899-12-30)
+    dt = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000);
+  } else if (typeof v === "string") {
     const m = v.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/); // DD-MM-YYYY
     if (m) dt = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
     else {
@@ -160,7 +173,7 @@ function periodoDe(v: any): string | null {
     }
   }
   if (!dt || isNaN(dt.getTime())) return null;
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-01`;
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
 
 export async function sincronizarDespachos(): Promise<SyncResult> {
@@ -169,19 +182,32 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
   try {
     const fileId = process.env.DRIVE_DESPACHOS_FILE_ID;
     if (!fileId) throw new Error("Falta DRIVE_DESPACHOS_FILE_ID");
-    const { nombre, buf } = await descargarPorId(fileId);
-    const rows = await filasDeHoja(buf, DESP_TAB);
+    // Leemos SOLO la pestaña de despachos con la API de Sheets (sin exportar todo el libro).
+    const sheets = sheetsClient();
+    const resp = await sheets.spreadsheets.values.get({
+      spreadsheetId: fileId,
+      range: `'${DESP_TAB}'`,
+      valueRenderOption: "UNFORMATTED_VALUE",
+      dateTimeRenderOption: "SERIAL_NUMBER",
+    });
+    const values: any[][] = (resp.data.values ?? []) as any[][];
+    const nombre = "Seguimiento de Entrega (hoja Google)";
+    // Índices de columna (0-based) en la pestaña DespachosProlub.
+    const C = { FECHA: 1, ORIGEN: 4, CIUDAD: 5, KILOS: 6, TARIFA: 7, UNIDADES: 10, CANAL_A: 26, CANAL_B: 45, CANAL_C: 47 };
+    const canalDe = (row: any[]) =>
+      String(row[C.CANAL_A] ?? row[C.CANAL_B] ?? row[C.CANAL_C] ?? "").trim();
 
     const agg = new Map<string, any>();
-    for (const r of rows) {
-      const periodo = periodoDe(r["FECHA"]);
+    for (let i = 1; i < values.length; i++) {
+      const row = values[i] ?? [];
+      const periodo = periodoDe(row[C.FECHA]);
       if (!periodo) continue;
-      const origen = String(r["ORIGEN"] ?? "").trim();
+      const origen = String(row[C.ORIGEN] ?? "").trim();
       if (!origen) continue;
-      const canal = String(r["CANAL2"] ?? "").trim();
+      const canal = canalDe(row);
       const es_ext = EXT_ORIGENES.has(origen);
       const tipo = es_ext ? "ext" : origen.toUpperCase().includes("IBAGUE") ? "principal" : "otra";
-      const ciudad_entrega = String(r["CIUDAD DE ENTREGA"] ?? "").trim();
+      const ciudad_entrega = String(row[C.CIUDAD] ?? "").trim();
       const key = `${periodo}|${origen}|${canal}|${ciudad_entrega}`;
       const cur = agg.get(key) ?? {
         periodo,
@@ -196,9 +222,9 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
         unidades: 0,
       };
       cur.num_despachos += 1;
-      cur.kilos += nnum(r["KILOS"]);
-      cur.tarifa += nnum(r["TARIFA"]);
-      cur.unidades += nnum(r["UNIDADES"]);
+      cur.kilos += nnum(row[C.KILOS]);
+      cur.tarifa += nnum(row[C.TARIFA]);
+      cur.unidades += nnum(row[C.UNIDADES]);
       agg.set(key, cur);
     }
     const filas = Array.from(agg.values());
