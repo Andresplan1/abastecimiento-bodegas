@@ -193,9 +193,10 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
     const values: any[][] = (resp.data.values ?? []) as any[][];
     const nombre = "Seguimiento de Entrega (hoja Google)";
     // Índices de columna (0-based) en la pestaña DespachosProlub.
-    const C = { FECHA: 1, ORIGEN: 4, CIUDAD: 5, KILOS: 6, TARIFA: 7, UNIDADES: 10, CANAL_A: 26, CANAL_B: 45, CANAL_C: 47 };
-    const canalDe = (row: any[]) =>
-      String(row[C.CANAL_A] ?? row[C.CANAL_B] ?? row[C.CANAL_C] ?? "").trim();
+    // Ojo: la columna 26 ("CANAL") trae otra clasificación; el canal real
+    // (DIRECTA RETAIL, INDUSTRIA, ...) está en la 45 ("CANAL") y 47 ("CANAL2").
+    const C = { FECHA: 1, ORIGEN: 4, CIUDAD: 5, KILOS: 6, TARIFA: 7, UNIDADES: 10, CANAL_B: 45, CANAL_C: 47 };
+    const canalDe = (row: any[]) => String(row[C.CANAL_B] ?? row[C.CANAL_C] ?? "").trim();
 
     const agg = new Map<string, any>();
     for (let i = 1; i < values.length; i++) {
