@@ -34,9 +34,32 @@ export default function PlaneacionTablaForm({
     return o;
   });
 
+  const [diasPreset, setDiasPreset] = useState("todos");
+  const [diasMin, setDiasMin] = useState("");
+  const [diasMax, setDiasMax] = useState("");
+
+  const diasHoyDe = (r: FilaPlan) => {
+    const consumo = Number(r.consumo_mes_zona) || 0;
+    return consumo > 0 ? (r.inv_satelite / consumo) * 30 : null;
+  };
+
+  const pasaDias = (r: FilaPlan) => {
+    const d = diasHoyDe(r);
+    if (diasPreset === "critico" && !(d !== null && d < 15)) return false;
+    if (diasPreset === "medio" && !(d !== null && d >= 15 && d < 30)) return false;
+    if (diasPreset === "alto" && !(d !== null && d >= 30)) return false;
+    if (diasPreset === "sin" && d !== null) return false;
+    if (diasMin !== "" && (d === null || d < Number(diasMin))) return false;
+    if (diasMax !== "" && (d === null || d > Number(diasMax))) return false;
+    return true;
+  };
+
   const matches = (r: FilaPlan) =>
-    r.articulo.toLowerCase().includes(q.toLowerCase()) ||
-    (r.descripcion ?? "").toLowerCase().includes(q.toLowerCase());
+    (r.articulo.toLowerCase().includes(q.toLowerCase()) ||
+      (r.descripcion ?? "").toLowerCase().includes(q.toLowerCase())) &&
+    pasaDias(r);
+
+  const visibles = filas.filter(matches).length;
 
   const totalKilos = useMemo(
     () => filas.reduce((a, f) => a + kilos(cant[f.articulo] ?? 0, f.galones_por_unidad), 0),
@@ -87,6 +110,53 @@ export default function PlaneacionTablaForm({
             Enviar a logística
           </button>
         </div>
+      </div>
+
+      {/* Filtro tipo Excel para la columna "Días hoy" */}
+      <div className="flex flex-wrap items-center gap-2 mb-3 text-sm bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+        <span className="text-gray-500 font-medium">Filtrar Días hoy:</span>
+        <select
+          className="input !py-1 !px-2 !w-auto"
+          value={diasPreset}
+          onChange={(e) => setDiasPreset(e.target.value)}
+        >
+          <option value="todos">Todos</option>
+          <option value="critico">Crítico (&lt; 15)</option>
+          <option value="medio">Medio (15–30)</option>
+          <option value="alto">Alto (≥ 30)</option>
+          <option value="sin">Sin consumo (∞)</option>
+        </select>
+        <span className="text-gray-400">rango:</span>
+        <input
+          type="number"
+          step="any"
+          className="input !py-1 !px-2 w-20"
+          placeholder="desde"
+          value={diasMin}
+          onChange={(e) => setDiasMin(e.target.value)}
+        />
+        <input
+          type="number"
+          step="any"
+          className="input !py-1 !px-2 w-20"
+          placeholder="hasta"
+          value={diasMax}
+          onChange={(e) => setDiasMax(e.target.value)}
+        />
+        {(diasPreset !== "todos" || diasMin !== "" || diasMax !== "") && (
+          <button
+            type="button"
+            className="text-xs text-brand hover:underline"
+            onClick={() => {
+              setDiasPreset("todos");
+              setDiasMin("");
+              setDiasMax("");
+            }}
+          >
+            Limpiar
+          </button>
+        )}
+        <span className="text-gray-400 ml-auto">{visibles} de {filas.length} productos</span>
       </div>
 
       <div className="overflow-auto max-h-[600px] border border-gray-100 rounded-lg">
