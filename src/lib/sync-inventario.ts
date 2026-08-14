@@ -176,6 +176,29 @@ function periodoDe(v: any): string | null {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
 
+function fechaISO(v: any): string | null {
+  let dt: Date | null = null;
+  if (v instanceof Date) dt = v;
+  else if (typeof v === "number" && v > 20000 && v < 80000)
+    dt = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000);
+  else if (typeof v === "string") {
+    const m = v.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (m) dt = new Date(Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1])));
+    else {
+      const d = new Date(v);
+      if (!isNaN(d.getTime())) dt = d;
+    }
+  }
+  if (!dt || isNaN(dt.getTime())) return null;
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+function basePv(remision: string): string | null {
+  const s = String(remision || "").trim().toUpperCase();
+  if (!s.startsWith("PV")) return null;
+  return s.replace(/-R\d+\s*$/, "").trim();
+}
+
 export async function sincronizarDespachos(): Promise<SyncResult> {
   const admin = createAdminClient();
   const fecha = fechaBogota();
@@ -195,10 +218,11 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
     // Índices de columna (0-based) en la pestaña DespachosProlub.
     // Ojo: la columna 26 ("CANAL") trae otra clasificación; el canal real
     // (DIRECTA RETAIL, INDUSTRIA, ...) está en la 45 ("CANAL") y 47 ("CANAL2").
-    const C = { FECHA: 1, ORIGEN: 4, CIUDAD: 5, KILOS: 6, TARIFA: 7, UNIDADES: 10, CANAL_B: 45, CANAL_C: 47 };
+    const C = { FECHA: 1, REMISION: 2, FACTURA: 3, ORIGEN: 4, CIUDAD: 5, KILOS: 6, TARIFA: 7, CLIENTE: 8, UNIDADES: 10, CANAL_B: 45, CANAL_C: 47 };
     const canalDe = (row: any[]) => String(row[C.CANAL_B] ?? row[C.CANAL_C] ?? "").trim();
 
     const agg = new Map<string, any>();
+    const detalle: any[] = [];
     for (let i = 1; i < values.length; i++) {
       const row = values[i] ?? [];
       const periodo = periodoDe(row[C.FECHA]);
@@ -211,28 +235,42 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
       const ciudad_entrega = String(row[C.CIUDAD] ?? "").trim();
       const key = `${periodo}|${origen}|${canal}|${ciudad_entrega}`;
       const cur = agg.get(key) ?? {
-        periodo,
-        origen,
-        tipo_origen: tipo,
-        ciudad_bodega: ciudadBodega(origen),
-        canal,
-        ciudad_entrega,
-        num_despachos: 0,
-        kilos: 0,
-        tarifa: 0,
-        unidades: 0,
+        periodo, origen, tipo_origen: tipo, ciudad_bodega: ciudadBodega(origen),
+        canal, ciudad_entrega, num_despachos: 0, kilos: 0, tarifa: 0, unidades: 0,
       };
       cur.num_despachos += 1;
       cur.kilos += nnum(row[C.KILOS]);
       cur.tarifa += nnum(row[C.TARIFA]);
       cur.unidades += nnum(row[C.UNIDADES]);
       agg.set(key, cur);
+
+      // Detalle por envío (para el cruce con pedidos PV)
+      const remision = String(row[C.REMISION] ?? "").trim();
+      detalle.push({
+        fecha: fechaISO(row[C.FECHA]),
+        periodo,
+        remision,
+        base_pv: basePv(remision),
+        factura: String(row[C.FACTURA] ?? "").trim(),
+        origen,
+        tipo_origen: tipo,
+        ciudad_bodega: ciudadBodega(origen),
+        canal,
+        ciudad_entrega,
+        cliente: String(row[C.CLIENTE] ?? "").trim(),
+      });
     }
     const filas = Array.from(agg.values());
     await admin.from("despachos_reales").delete().gte("id", 0);
     for (let i = 0; i < filas.length; i += 500) {
       const { error } = await admin.from("despachos_reales").insert(filas.slice(i, i + 500));
       if (error) throw new Error(`despachos_reales: ${error.message}`);
+    }
+    // Detalle: reemplazar completo
+    await admin.from("despachos_detalle").delete().gte("id", 0);
+    for (let i = 0; i < detalle.length; i += 1000) {
+      const { error } = await admin.from("despachos_detalle").insert(detalle.slice(i, i + 1000));
+      if (error) throw new Error(`despachos_detalle: ${error.message}`);
     }
     await admin.from("sync_log").insert({
       fuente: "drive-despachos",

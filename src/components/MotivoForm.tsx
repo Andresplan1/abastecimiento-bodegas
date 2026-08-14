@@ -5,9 +5,9 @@ import type { Bodega } from "@/lib/types";
 import { registrarMotivo } from "@/app/(app)/dashboard/motivos/actions";
 
 export const MOTIVOS = [
-  "Cliente exclusivo de Ibagué",
-  "Producto incompleto en bodega externa",
-  "Otro",
+  "Revisar inventario area Comercial",
+  "No habia producto disponible en la Bodega",
+  "Otros",
 ];
 
 export default function MotivoForm({ bodegas }: { bodegas: Bodega[] }) {

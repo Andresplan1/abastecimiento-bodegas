@@ -99,6 +99,33 @@ export function Dona({ externa, ibague }: { externa: number; ibague: number }) {
   );
 }
 
+export function DonaMulti({ data }: { data: { name: string; value: number }[] }) {
+  const total = data.reduce((a, d) => a + Number(d.value), 0) || 1;
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <PieChart>
+        <Pie
+          data={data}
+          dataKey="value"
+          nameKey="name"
+          innerRadius={50}
+          outerRadius={90}
+          paddingAngle={2}
+          label={({ value }) => `${(((value as number) / total) * 100).toFixed(0)}%`}
+          labelLine={false}
+          fontSize={11}
+        >
+          {data.map((_, i) => (
+            <Cell key={i} fill={COLORS[i % COLORS.length]} />
+          ))}
+        </Pie>
+        <Tooltip formatter={(v: number) => num(v)} />
+        <Legend wrapperStyle={{ fontSize: 11 }} />
+      </PieChart>
+    </ResponsiveContainer>
+  );
+}
+
 export function BarrasBodegas({
   data,
   color = MORADO,

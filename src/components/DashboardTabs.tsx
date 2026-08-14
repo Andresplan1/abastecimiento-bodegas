@@ -44,7 +44,7 @@ function IconMotivos({ className = "" }: { className?: string }) {
 const TABS = [
   { href: "/dashboard", label: "Resumen gerencial", Icon: IconResumen },
   { href: "/dashboard/zonas", label: "Zonas de despacho", Icon: IconZonas },
-  { href: "/dashboard/salidas", label: "% Salidas (kg)", Icon: IconSalidas },
+  { href: "/dashboard/salidas", label: "% Salidas", Icon: IconSalidas },
   { href: "/dashboard/motivos", label: "Motivos de no despacho", Icon: IconMotivos },
 ];
 

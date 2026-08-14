@@ -196,6 +196,26 @@ async function main() {
     console.log("   (despachos_reales.csv no encontrado, se omite)");
   }
 
+  // PVs del reporte de ventas (para el cruce). Opcional.
+  try {
+    const vpv = readCsv("ventas_pv.csv").map((r) => ({
+      base_pv: r.base_pv,
+      pv: r.pv,
+      fecha: r.fecha || null,
+      cliente: r.cliente,
+      nit: r.nit,
+      bodega: r.bodega,
+      zona: r.zona,
+      ciudad: r.ciudad,
+      unidad: r.unidad,
+    }));
+    console.log("→ Cargando PVs del reporte de ventas…");
+    await sb.from("ventas_pv").delete().neq("base_pv", "");
+    await insertBatched("ventas_pv", vpv, 1000, { onConflict: "base_pv" });
+  } catch (e) {
+    console.log("   (ventas_pv.csv no encontrado, se omite)");
+  }
+
   console.log("\n✅ Carga completada.");
 }
 

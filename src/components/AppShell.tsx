@@ -20,6 +20,7 @@ const ITEMS: Item[] = [
   { href: "/inventario", label: "Inventario y días", roles: ALL },
   { href: "/planeacion", label: "Planeación", roles: ["admin", "planeacion"] },
   { href: "/abastecimiento", label: "Abastecimiento", roles: ALL },
+  { href: "/logistica/cruce", label: "Cruce de pedidos", roles: ["admin", "logistica"] },
   { href: "/admin/usuarios", label: "Usuarios", roles: ["admin"] },
   { href: "/perfil", label: "Mi perfil", roles: ALL },
 ];
