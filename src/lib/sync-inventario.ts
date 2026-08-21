@@ -279,13 +279,22 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
       });
     }
     const filas = Array.from(agg.values());
-    await admin.from("despachos_reales").delete().gte("id", 0);
+    // Acumular histórico: solo reemplazamos los meses (periodos) que vienen en
+    // la hoja; los meses anteriores que ya no estén en la hoja se conservan.
+    const periodos = Array.from(new Set(filas.map((f) => f.periodo)));
+    if (periodos.length > 0) {
+      const { error: eDel } = await admin.from("despachos_reales").delete().in("periodo", periodos);
+      if (eDel) throw new Error(`despachos_reales (limpieza): ${eDel.message}`);
+    }
     for (let i = 0; i < filas.length; i += 500) {
       const { error } = await admin.from("despachos_reales").insert(filas.slice(i, i + 500));
       if (error) throw new Error(`despachos_reales: ${error.message}`);
     }
-    // Detalle: reemplazar completo
-    await admin.from("despachos_detalle").delete().gte("id", 0);
+    // Detalle: mismo criterio (reemplaza solo los periodos presentes).
+    if (periodos.length > 0) {
+      const { error: eDelD } = await admin.from("despachos_detalle").delete().in("periodo", periodos);
+      if (eDelD) throw new Error(`despachos_detalle (limpieza): ${eDelD.message}`);
+    }
     for (let i = 0; i < detalle.length; i += 1000) {
       const { error } = await admin.from("despachos_detalle").insert(detalle.slice(i, i + 1000));
       if (error) throw new Error(`despachos_detalle: ${error.message}`);
@@ -370,8 +379,12 @@ export async function sincronizarVentas(): Promise<SyncResult> {
       agg.set(key, cur);
     }
     const filas = Array.from(agg.values());
-    // Reemplazar completo (idempotente).
-    await admin.from("ventas_detalle").delete().gte("id", 0);
+    // Acumular histórico: reemplazamos solo los meses presentes en la hoja.
+    const periodos = Array.from(new Set(filas.map((f) => f.periodo)));
+    if (periodos.length > 0) {
+      const { error: eDel } = await admin.from("ventas_detalle").delete().in("periodo", periodos);
+      if (eDel) throw new Error(`ventas_detalle (limpieza): ${eDel.message}`);
+    }
     for (let i = 0; i < filas.length; i += 1000) {
       const { error } = await admin.from("ventas_detalle").insert(filas.slice(i, i + 1000));
       if (error) throw new Error(`ventas_detalle: ${error.message}`);
