@@ -21,16 +21,6 @@ function IconZonas({ className = "" }: { className?: string }) {
     </svg>
   );
 }
-function IconSalidas({ className = "" }: { className?: string }) {
-  return (
-    <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 3v18h18" />
-      <rect x="7" y="12" width="3" height="6" rx="0.5" />
-      <rect x="12" y="8" width="3" height="10" rx="0.5" />
-      <rect x="17" y="5" width="3" height="13" rx="0.5" />
-    </svg>
-  );
-}
 function IconMotivos({ className = "" }: { className?: string }) {
   return (
     <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -44,7 +34,6 @@ function IconMotivos({ className = "" }: { className?: string }) {
 const TABS = [
   { href: "/dashboard", label: "Resumen gerencial", Icon: IconResumen },
   { href: "/dashboard/zonas", label: "Zonas de despacho", Icon: IconZonas },
-  { href: "/dashboard/salidas", label: "% Salidas", Icon: IconSalidas },
   { href: "/dashboard/motivos", label: "Motivos de no despacho", Icon: IconMotivos },
 ];
 

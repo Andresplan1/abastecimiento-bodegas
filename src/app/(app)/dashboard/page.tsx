@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { Kpi, SectionCard } from "@/components/ui";
-import { Dona, DonaMulti, BarrasDespachosMes } from "@/components/charts";
+import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc } from "@/components/charts";
 import DashFiltros from "@/components/DashFiltros";
 import SyncInventarioBtn from "@/components/SyncInventarioBtn";
 import type { Bodega } from "@/lib/types";
@@ -95,6 +95,16 @@ export default async function ResumenPage({
   const motivosData = (motivos.data ?? []).map((m: any) => ({ name: m.motivo, value: Number(m.n) }));
   const totalMotivos = motivosData.reduce((a: number, m: any) => a + m.value, 0);
 
+  // Despachos por bodega externa (barras) y tendencia mensual del % externas (línea)
+  const barrasBodega = (porOrigen.data ?? [])
+    .filter((r: any) => r.tipo_origen === "ext")
+    .map((r: any) => ({ nombre: r.origen, valor: Number(r.num_despachos) }));
+  const trendPct = (mensual.data ?? []).map((r: any) => {
+    const e = Number(r.desp_externa);
+    const t = e + Number(r.desp_ibague);
+    return { periodo: r.periodo, pct: t > 0 ? Math.round((e / t) * 1000) / 10 : 0 };
+  });
+
   const periodoTxt = anio ? (mes ? `${anio}-${String(mes).padStart(2, "0")}` : `${anio}`) : "todo el histórico";
 
   return (
@@ -180,6 +190,20 @@ export default async function ResumenPage({
           )}
         </SectionCard>
       </div>
+
+      <SectionCard
+        titulo="Despachos por bodega externa"
+        desc="Número de envíos por cada origen externo."
+      >
+        <BarrasBodegas data={barrasBodega} color="#D40024" />
+      </SectionCard>
+
+      <SectionCard
+        titulo="Tendencia mensual del % de despachos desde externas"
+        desc="Evolución del porcentaje de envíos que salen de bodegas externas mes a mes."
+      >
+        <LineaPorc data={trendPct} />
+      </SectionCard>
 
       {/* TARJETAS después */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
