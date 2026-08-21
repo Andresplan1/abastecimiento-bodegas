@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { Kpi, SectionCard } from "@/components/ui";
-import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc } from "@/components/charts";
+import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc, BarrasApiladasABC, ABC_COLORS } from "@/components/charts";
 import DashFiltros from "@/components/DashFiltros";
 import SyncInventarioBtn from "@/components/SyncInventarioBtn";
 import type { Bodega } from "@/lib/types";
@@ -45,13 +45,14 @@ export default async function ResumenPage({
   const anioActual = new Date().getFullYear();
   const anios = [anioActual, anioActual - 1];
 
-  const [split, mensual, porOrigen, canales, valorInv, motivos] = await Promise.all([
+  const [split, mensual, porOrigen, canales, valorInv, motivos, invAbc] = await Promise.all([
     supabase.rpc("rpc_dreales_split", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
     supabase.rpc("rpc_dreales_mensual", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
     supabase.rpc("rpc_dreales_por_origen", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
     supabase.rpc("rpc_dreales_canales", {}),
     supabase.rpc("rpc_valor_inventario_externas", {}),
     supabase.rpc("rpc_motivos_resumen", { p_bodega: bodegaId, p_desde: desde, p_hasta: hasta }),
+    supabase.rpc("rpc_inventario_abc", { p_bodega: bodegaId }),
   ]);
 
   if (split.error) {
@@ -104,6 +105,24 @@ export default async function ResumenPage({
     const t = e + Number(r.desp_ibague);
     return { periodo: r.periodo, pct: t > 0 ? Math.round((e / t) * 1000) / 10 : 0 };
   });
+
+  // Inventario por clasificación ABC-Tendencia (por bodega externa).
+  const ABC_ORDEN = ["A+", "A-", "B+", "B-", "C+", "C-", "D+", "D-", "E+", "E-"];
+  const abcRows = (invAbc.data ?? []) as any[];
+  const abcKeysPresentes = ABC_ORDEN.filter((k) => abcRows.some((r) => r.abc_tend === k && Number(r.valor) > 0));
+  const abcPorBodega = new Map<string, any>();
+  for (const r of abcRows) {
+    if (!abcPorBodega.has(r.bodega)) abcPorBodega.set(r.bodega, { bodega: r.bodega });
+    abcPorBodega.get(r.bodega)[r.abc_tend] = (abcPorBodega.get(r.bodega)[r.abc_tend] ?? 0) + Number(r.valor);
+  }
+  const abcChart = Array.from(abcPorBodega.values());
+  // Totales por categoría (para la tabla).
+  const abcTotales = ABC_ORDEN.map((k) => ({
+    abc: k,
+    valor: abcRows.filter((r) => r.abc_tend === k).reduce((a, r) => a + Number(r.valor), 0),
+    skus: abcRows.filter((r) => r.abc_tend === k).reduce((a, r) => a + Number(r.skus), 0),
+  })).filter((t) => t.valor > 0 || t.skus > 0);
+  const abcValorTotal = abcTotales.reduce((a, t) => a + t.valor, 0);
 
   const periodoTxt = anio ? (mes ? `${anio}-${String(mes).padStart(2, "0")}` : `${anio}`) : "todo el histórico";
 
@@ -239,6 +258,57 @@ export default async function ResumenPage({
             </tbody>
           </table>
         </div>
+      </SectionCard>
+
+      {/* Inventario por clasificación ABC-Tendencia */}
+      <SectionCard
+        titulo="Inventario por clasificación ABC-Tendencia"
+        desc="Cómo está distribuido el valor del inventario de cada bodega externa según su clasificación ABC-Tendencia (rotación de los últimos 10 meses). Verde = alta rotación (A); rojo = sin rotación (E). El signo indica la tendencia de la demanda (+ estable/creciente, − decreciente)."
+      >
+        {abcChart.length === 0 ? (
+          <p className="text-sm text-gray-500">
+            Aún no hay datos. Ejecuta <code>2026-08_eoq.sql</code>, carga las ventas y sincroniza el inventario.
+          </p>
+        ) : (
+          <div className="grid lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2">
+              <BarrasApiladasABC data={abcChart} keys={abcKeysPresentes} formato="money" />
+            </div>
+            <div className="overflow-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-gray-500 border-b">
+                  <tr>
+                    <th className="py-2">Clase</th>
+                    <th className="py-2 text-right">SKUs</th>
+                    <th className="py-2 text-right">Valor</th>
+                    <th className="py-2 text-right">%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {abcTotales.map((t) => (
+                    <tr key={t.abc} className="border-b border-gray-50">
+                      <td className="py-1.5">
+                        <span className="inline-flex items-center gap-2">
+                          <span className="h-3 w-3 rounded-sm inline-block" style={{ background: ABC_COLORS[t.abc] ?? "#9ca3af" }} />
+                          <span className="font-medium">{t.abc}</span>
+                        </span>
+                      </td>
+                      <td className="py-1.5 text-right">{num(t.skus)}</td>
+                      <td className="py-1.5 text-right">{money(t.valor)}</td>
+                      <td className="py-1.5 text-right">{pct(abcValorTotal > 0 ? (t.valor / abcValorTotal) * 100 : 0)}</td>
+                    </tr>
+                  ))}
+                  <tr className="font-semibold">
+                    <td className="py-1.5">Total</td>
+                    <td className="py-1.5 text-right">{num(abcTotales.reduce((a, t) => a + t.skus, 0))}</td>
+                    <td className="py-1.5 text-right">{money(abcValorTotal)}</td>
+                    <td className="py-1.5 text-right">100%</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </SectionCard>
     </div>
   );

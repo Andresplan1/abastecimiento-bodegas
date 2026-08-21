@@ -16,7 +16,7 @@ import {
   Legend,
   LabelList,
 } from "recharts";
-import { mesCorto, num } from "@/lib/format";
+import { mesCorto, num, money } from "@/lib/format";
 
 const MORADO = "#3B2860";
 const ROJO = "#D40024";
@@ -229,6 +229,48 @@ export function BarrasDespachosMes({
         <Bar dataKey="Ibagué" stackId="a" fill={MORADO}>
           <LabelList content={renderTotal} />
         </Bar>
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
+// Colores por clasificación ABC-Tendencia (verde = alta rotación … rojo = sin rotación).
+export const ABC_COLORS: Record<string, string> = {
+  "A+": "#15803d",
+  "A-": "#22c55e",
+  "B+": "#4d7c0f",
+  "B-": "#84cc16",
+  "C+": "#a16207",
+  "C-": "#eab308",
+  "D+": "#c2410c",
+  "D-": "#f97316",
+  "E+": "#7f1d1d",
+  "E-": "#ef4444",
+};
+
+// Barras horizontales apiladas: inventario por bodega, segmentado por ABC-Tendencia.
+export function BarrasApiladasABC({
+  data,
+  keys,
+  formato = "money",
+}: {
+  data: any[];
+  keys: string[];
+  formato?: "money" | "num";
+}) {
+  const fmt = (v: number) => (formato === "money" ? money(v) : num(v));
+  const alto = Math.max(220, data.length * 64 + 60);
+  return (
+    <ResponsiveContainer width="100%" height={alto}>
+      <BarChart layout="vertical" data={data} margin={{ top: 8, right: 20, left: 8, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" />
+        <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={fmt} />
+        <YAxis type="category" dataKey="bodega" tick={{ fontSize: 11 }} width={130} />
+        <Tooltip formatter={(v: number, n: any) => [fmt(v), n]} />
+        <Legend wrapperStyle={{ fontSize: 11 }} />
+        {keys.map((k) => (
+          <Bar key={k} dataKey={k} stackId="a" fill={ABC_COLORS[k] ?? "#9ca3af"} />
+        ))}
       </BarChart>
     </ResponsiveContainer>
   );
