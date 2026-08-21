@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { Kpi, SectionCard } from "@/components/ui";
-import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc, BarrasApiladasABC, ABC_COLORS } from "@/components/charts";
+import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc, BarrasApiladasABC } from "@/components/charts";
+import { ABC_COLORS, ABC_ORDEN } from "@/lib/abc";
 import DashFiltros from "@/components/DashFiltros";
 import SyncInventarioBtn from "@/components/SyncInventarioBtn";
 import type { Bodega } from "@/lib/types";
@@ -107,7 +108,6 @@ export default async function ResumenPage({
   });
 
   // Inventario por clasificación ABC-Tendencia (por bodega externa).
-  const ABC_ORDEN = ["A+", "A-", "B+", "B-", "C+", "C-", "D+", "D-", "E+", "E-"];
   const abcRows = (invAbc.data ?? []) as any[];
   const abcKeysPresentes = ABC_ORDEN.filter((k) => abcRows.some((r) => r.abc_tend === k && Number(r.valor) > 0));
   const abcPorBodega = new Map<string, any>();

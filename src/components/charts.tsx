@@ -17,6 +17,7 @@ import {
   LabelList,
 } from "recharts";
 import { mesCorto, num, money } from "@/lib/format";
+import { ABC_COLORS } from "@/lib/abc";
 
 const MORADO = "#3B2860";
 const ROJO = "#D40024";
@@ -233,20 +234,6 @@ export function BarrasDespachosMes({
     </ResponsiveContainer>
   );
 }
-
-// Colores por clasificación ABC-Tendencia (verde = alta rotación … rojo = sin rotación).
-export const ABC_COLORS: Record<string, string> = {
-  "A+": "#15803d",
-  "A-": "#22c55e",
-  "B+": "#4d7c0f",
-  "B-": "#84cc16",
-  "C+": "#a16207",
-  "C-": "#eab308",
-  "D+": "#c2410c",
-  "D-": "#f97316",
-  "E+": "#7f1d1d",
-  "E-": "#ef4444",
-};
 
 // Barras horizontales apiladas: inventario por bodega, segmentado por ABC-Tendencia.
 export function BarrasApiladasABC({
