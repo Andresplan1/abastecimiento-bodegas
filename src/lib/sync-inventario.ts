@@ -213,16 +213,16 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
   try {
     const fileId = process.env.DRIVE_DESPACHOS_FILE_ID;
     if (!fileId) throw new Error("Falta DRIVE_DESPACHOS_FILE_ID");
-    // Leemos SOLO la pestaña de despachos con la API de Sheets (sin exportar todo el libro).
     const sheets = sheetsClient();
-    const resp = await sheets.spreadsheets.values.get({
-      spreadsheetId: fileId,
-      range: `'${DESP_TAB}'`,
-      valueRenderOption: "UNFORMATTED_VALUE",
-      dateTimeRenderOption: "SERIAL_NUMBER",
-    });
-    const values: any[][] = (resp.data.values ?? []) as any[][];
-    const nombre = "Seguimiento de Entrega (hoja Google)";
+    // Fuentes de despachos: la hoja actual + (opcional) una hoja histórica
+    // con los años anteriores. Se combinan y se acumulan por mes.
+    const fuentes: { fileId: string; tab: string }[] = [{ fileId, tab: DESP_TAB }];
+    if (process.env.DRIVE_DESPACHOS_HIST_FILE_ID) {
+      fuentes.push({
+        fileId: process.env.DRIVE_DESPACHOS_HIST_FILE_ID,
+        tab: process.env.DRIVE_DESPACHOS_HIST_TAB || DESP_TAB,
+      });
+    }
     // Índices de columna (0-based) en la pestaña DespachosProlub.
     // Ojo: la columna 26 ("CANAL") trae otra clasificación; el canal real
     // (DIRECTA RETAIL, INDUSTRIA, ...) está en la 45 ("CANAL") y 47 ("CANAL2").
@@ -232,8 +232,30 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
 
     const agg = new Map<string, any>();
     const detalle: any[] = [];
-    for (let i = 1; i < values.length; i++) {
-      const row = values[i] ?? [];
+    const avisos: string[] = [];
+    // Leer todas las fuentes y juntar sus filas (saltando el encabezado de cada una).
+    const todas: any[][] = [];
+    for (const f of fuentes) {
+      try {
+        const resp = await sheets.spreadsheets.values.get({
+          spreadsheetId: f.fileId,
+          range: `'${f.tab}'`,
+          valueRenderOption: "UNFORMATTED_VALUE",
+          dateTimeRenderOption: "SERIAL_NUMBER",
+        });
+        const vals = (resp.data.values ?? []) as any[][];
+        for (let i = 1; i < vals.length; i++) todas.push(vals[i] ?? []);
+      } catch (e: any) {
+        avisos.push(`No se pudo leer la hoja ${f.fileId} (pestaña "${f.tab}"): ${e?.message ?? e}`);
+      }
+    }
+    const nombre =
+      "Seguimiento de Entrega" +
+      (fuentes.length > 1 ? ` (${fuentes.length} hojas)` : "") +
+      (avisos.length ? ` — ⚠ ${avisos.join(" | ")}` : "");
+
+    for (let i = 0; i < todas.length; i++) {
+      const row = todas[i] ?? [];
       const periodo = periodoDe(row[C.FECHA]);
       if (!periodo) continue;
       const origen = String(row[C.ORIGEN] ?? "").trim();
