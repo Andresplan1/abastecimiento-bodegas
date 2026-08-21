@@ -199,6 +199,14 @@ function basePv(remision: string): string | null {
   return s.replace(/-R\d+\s*$/, "").trim();
 }
 
+// Normaliza cualquier columna candidata (FACTURA, REMISION2, AUDI1) a la
+// misma forma que base_pv (mayúsculas, sin sufijo de revisión -R#), para
+// poder cruzarla contra ventas_pv. Devuelve null si queda vacía.
+function normKey(v: any): string | null {
+  const s = String(v ?? "").trim().toUpperCase().replace(/-R\d+\s*$/, "").trim();
+  return s || null;
+}
+
 export async function sincronizarDespachos(): Promise<SyncResult> {
   const admin = createAdminClient();
   const fecha = fechaBogota();
@@ -218,7 +226,8 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
     // Índices de columna (0-based) en la pestaña DespachosProlub.
     // Ojo: la columna 26 ("CANAL") trae otra clasificación; el canal real
     // (DIRECTA RETAIL, INDUSTRIA, ...) está en la 45 ("CANAL") y 47 ("CANAL2").
-    const C = { FECHA: 1, REMISION: 2, FACTURA: 3, ORIGEN: 4, CIUDAD: 5, KILOS: 6, TARIFA: 7, CLIENTE: 8, UNIDADES: 10, CANAL_B: 45, CANAL_C: 47 };
+    // REMISION2 = columna T (índice 19); AUDI1 = columna X (índice 23).
+    const C = { FECHA: 1, REMISION: 2, FACTURA: 3, ORIGEN: 4, CIUDAD: 5, KILOS: 6, TARIFA: 7, CLIENTE: 8, UNIDADES: 10, REMISION2: 19, AUDI1: 23, CANAL_B: 45, CANAL_C: 47 };
     const canalDe = (row: any[]) => String(row[C.CANAL_B] ?? row[C.CANAL_C] ?? "").trim();
 
     const agg = new Map<string, any>();
@@ -246,12 +255,21 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
 
       // Detalle por envío (para el cruce con pedidos PV)
       const remision = String(row[C.REMISION] ?? "").trim();
+      const factura = String(row[C.FACTURA] ?? "").trim();
+      const remision2 = String(row[C.REMISION2] ?? "").trim();
+      const audi1 = String(row[C.AUDI1] ?? "").trim();
       detalle.push({
         fecha: fechaISO(row[C.FECHA]),
         periodo,
         remision,
         base_pv: basePv(remision),
-        factura: String(row[C.FACTURA] ?? "").trim(),
+        factura,
+        remision2,
+        audi1,
+        // Claves de respaldo para el cruce (FACTURA, REMISION2, AUDI1).
+        base_factura: normKey(factura),
+        base_remision2: normKey(remision2),
+        base_audi1: normKey(audi1),
         origen,
         tipo_origen: tipo,
         ciudad_bodega: ciudadBodega(origen),

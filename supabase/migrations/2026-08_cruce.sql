@@ -38,7 +38,17 @@ create table if not exists despachos_detalle (
   ciudad_entrega text,
   cliente        text
 );
+-- Columnas de respaldo para el cruce: si el PV no aparece en REMISION,
+-- se busca también en FACTURA (col D), REMISION2 (col T) y AUDI1 (col X).
+alter table despachos_detalle add column if not exists remision2      text;
+alter table despachos_detalle add column if not exists audi1          text;
+alter table despachos_detalle add column if not exists base_factura   text;
+alter table despachos_detalle add column if not exists base_remision2 text;
+alter table despachos_detalle add column if not exists base_audi1     text;
 create index if not exists idx_dd_basepv on despachos_detalle(base_pv);
+create index if not exists idx_dd_bfactura on despachos_detalle(base_factura);
+create index if not exists idx_dd_brem2 on despachos_detalle(base_remision2);
+create index if not exists idx_dd_baudi1 on despachos_detalle(base_audi1);
 alter table despachos_detalle enable row level security;
 drop policy if exists p_dd_read on despachos_detalle;
 create policy p_dd_read on despachos_detalle for select using (auth.role() = 'authenticated');
@@ -71,8 +81,16 @@ returns table (
     select distinct on (d.base_pv)
       d.base_pv, d.remision, d.fecha, d.origen, d.ciudad_bodega, d.ciudad_entrega, d.cliente, d.canal
     from despachos_detalle d
-    left join ventas_pv v on v.base_pv = d.base_pv
-    where d.base_pv is not null and d.base_pv <> '' and v.base_pv is null
+    where d.base_pv is not null and d.base_pv <> ''
+      -- No cruza si el PV no aparece en NINGUNA de las claves posibles:
+      -- REMISION (base_pv), FACTURA, REMISION2 o AUDI1.
+      and not exists (
+        select 1 from ventas_pv v
+        where v.base_pv = d.base_pv
+           or v.base_pv = d.base_factura
+           or v.base_pv = d.base_remision2
+           or v.base_pv = d.base_audi1
+      )
     order by d.base_pv, d.fecha desc
   )
   select sc.base_pv, sc.remision, sc.fecha, sc.origen, sc.ciudad_bodega, sc.ciudad_entrega, sc.cliente, sc.canal,
