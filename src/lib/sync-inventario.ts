@@ -140,6 +140,7 @@ async function filasDeHoja(buf: Buffer, nombreHoja: string): Promise<any[]> {
 }
 
 const DESP_TAB = "(PRO-F-04) DespachosProlub";
+const REP_ENT_TAB = "Rep Ent";
 const EXT_ORIGENES = new Set([
   "CONSIGNACION BOGOTA",
   "BODEGA MOSQUERA",
@@ -300,12 +301,67 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
         cliente: String(row[C.CLIENTE] ?? "").trim(),
       });
     }
+
+    // --- Pestaña "Rep Ent": despachos/facturas adicionales para el cruce. ---
+    // Formato distinto (respuestas de formulario). No tiene ORIGEN, así que
+    // NO alimenta la gráfica externa/Ibagué; solo el detalle para el cruce.
+    // Índices 0-based: D=No.FACTURA(3), E=REMISION/TRASLADO(4), F=REMISION-TRASLADO(5),
+    // G=CIUDAD(6), H=CLIENTE(7), I=FECHA REMISION(8), K=FECHA DESPACHO(10),
+    // S=FACTU2(18), T=REMI2(19), W=LLAVE UNIVERSAL(22), X=FVE(23), Y=CANAL(24).
+    const RE = { FACTURA: 3, REM_ALT: 4, REMISION: 5, CIUDAD: 6, CLIENTE: 7, F_REM: 8, F_DESP: 10, FACTU2: 18, REMI2: 19, LLAVE: 22, FVE: 23, CANAL: 24 };
+    const fileIds = Array.from(new Set(fuentes.map((f) => f.fileId)));
+    for (const fid of fileIds) {
+      let vals: any[][] = [];
+      try {
+        const resp = await sheets.spreadsheets.values.get({
+          spreadsheetId: fid,
+          range: `'${REP_ENT_TAB}'`,
+          valueRenderOption: "UNFORMATTED_VALUE",
+          dateTimeRenderOption: "SERIAL_NUMBER",
+        });
+        vals = (resp.data.values ?? []) as any[][];
+      } catch (e: any) {
+        avisos.push(`No se pudo leer "${REP_ENT_TAB}" en ${fid}: ${e?.message ?? e}`);
+        continue;
+      }
+      for (let i = 1; i < vals.length; i++) {
+        const row = vals[i] ?? [];
+        const fechaRaw = row[RE.F_DESP] ?? row[RE.F_REM];
+        const periodo = periodoDe(fechaRaw);
+        if (!periodo) continue;
+        const remision = String(row[RE.REMISION] ?? row[RE.REM_ALT] ?? "").trim();
+        const factura = String(row[RE.FACTURA] ?? row[RE.FACTU2] ?? "").trim();
+        const base_pv = basePv(remision) ?? basePv(String(row[RE.REMI2] ?? ""));
+        // Sin PV ni factura no aporta al cruce.
+        if (!base_pv && !factura) continue;
+        detalle.push({
+          fecha: fechaISO(fechaRaw),
+          periodo,
+          remision,
+          base_pv,
+          factura,
+          remision2: String(row[RE.REMI2] ?? "").trim(),
+          audi1: String(row[RE.LLAVE] ?? row[RE.FVE] ?? "").trim(),
+          base_factura: normKey(factura),
+          base_remision2: normKey(row[RE.REMI2]),
+          base_audi1: normKey(row[RE.LLAVE] ?? row[RE.FVE]),
+          origen: "REP ENT",
+          tipo_origen: "otra",
+          ciudad_bodega: "",
+          canal: String(row[RE.CANAL] ?? "").trim(),
+          ciudad_entrega: String(row[RE.CIUDAD] ?? "").trim(),
+          cliente: String(row[RE.CLIENTE] ?? "").trim(),
+        });
+      }
+    }
+
     const filas = Array.from(agg.values());
     // Acumular histórico: solo reemplazamos los meses (periodos) que vienen en
-    // la hoja; los meses anteriores que ya no estén en la hoja se conservan.
-    const periodos = Array.from(new Set(filas.map((f) => f.periodo)));
-    if (periodos.length > 0) {
-      const { error: eDel } = await admin.from("despachos_reales").delete().in("periodo", periodos);
+    // las hojas; los meses anteriores que ya no estén se conservan.
+    const periodosReales = Array.from(new Set(filas.map((f) => f.periodo)));
+    const periodosDetalle = Array.from(new Set(detalle.map((d) => d.periodo)));
+    if (periodosReales.length > 0) {
+      const { error: eDel } = await admin.from("despachos_reales").delete().in("periodo", periodosReales);
       if (eDel) throw new Error(`despachos_reales (limpieza): ${eDel.message}`);
     }
     for (let i = 0; i < filas.length; i += 500) {
@@ -313,8 +369,8 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
       if (error) throw new Error(`despachos_reales: ${error.message}`);
     }
     // Detalle: mismo criterio (reemplaza solo los periodos presentes).
-    if (periodos.length > 0) {
-      const { error: eDelD } = await admin.from("despachos_detalle").delete().in("periodo", periodos);
+    if (periodosDetalle.length > 0) {
+      const { error: eDelD } = await admin.from("despachos_detalle").delete().in("periodo", periodosDetalle);
       if (eDelD) throw new Error(`despachos_detalle (limpieza): ${eDelD.message}`);
     }
     for (let i = 0; i < detalle.length; i += 1000) {
