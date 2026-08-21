@@ -114,7 +114,7 @@ language sql stable as $$
   where (p_canal is null or p_canal='' or canal=p_canal)
     and (p_desde is null or periodo>=p_desde) and (p_hasta is null or periodo<=p_hasta)
     and (p_ciudad is null or ciudad_bodega=p_ciudad or tipo_origen='principal')
-  group by ciudad_entrega order by total desc;
+  group by ciudad_entrega order by coalesce(sum(num_despachos),0) desc;
 $$;
 
 -- =============================================================================
