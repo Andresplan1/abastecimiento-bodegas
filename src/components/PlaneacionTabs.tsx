@@ -9,6 +9,7 @@ const TABS = [
   { href: "/planeacion/traslados", label: "Progreso de traslados" },
   { href: "/planeacion/devolver", label: "Devolver (baja rotación)" },
   { href: "/planeacion/clientes", label: "Clientes exclusivos Ibagué" },
+  { href: "/planeacion/eoq", label: "Modelo EOQ" },
 ];
 
 export default function PlaneacionTabs() {

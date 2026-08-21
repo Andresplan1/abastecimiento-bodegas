@@ -216,6 +216,24 @@ async function main() {
     console.log("   (ventas_pv.csv no encontrado, se omite)");
   }
 
+  // Ventas por SKU/bodega/mes (para el modelo EOQ). Opcional.
+  try {
+    const vd = readCsv("ventas_detalle.csv").map((r) => ({
+      periodo: r.periodo,
+      codigo: r.codigo,
+      articulo: r.articulo,
+      descripcion: r.descripcion,
+      zona: r.zona,
+      cantidad: n(r.cantidad),
+      galones: n(r.galones),
+    }));
+    console.log("→ Cargando ventas por SKU/bodega/mes (EOQ)…");
+    await sb.from("ventas_detalle").delete().gte("id", 0);
+    await insertBatched("ventas_detalle", vd, 1000, { onConflict: "periodo,codigo,articulo" });
+  } catch (e) {
+    console.log("   (ventas_detalle.csv no encontrado, se omite)");
+  }
+
   console.log("\n✅ Carga completada.");
 }
 

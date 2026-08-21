@@ -314,6 +314,83 @@ export interface SyncResult {
   error?: string;
 }
 
+// Códigos de bodega del sistema que son externas (para el modelo EOQ).
+const CODIGOS_EXTERNOS = new Set([
+  "equitel_bogota",
+  "equitel_barranquilla",
+  "equitel_cali",
+  "equitel_medellin",
+  "equitel_pereira",
+  "ol_t_cali",
+  "ol_t_bogota",
+]);
+const VENTAS_TAB = "REPORTE DE VENTAS";
+
+// Sincroniza el reporte de ventas (una hoja de Drive) hacia ventas_detalle:
+// cantidades despachadas por SKU / bodega externa / mes. Alimenta el EOQ.
+export async function sincronizarVentas(): Promise<SyncResult> {
+  const admin = createAdminClient();
+  const fecha = fechaBogota();
+  try {
+    const fileId = process.env.DRIVE_VENTAS_FILE_ID;
+    if (!fileId) throw new Error("Falta DRIVE_VENTAS_FILE_ID");
+    const sheets = sheetsClient();
+    const resp = await sheets.spreadsheets.values.get({
+      spreadsheetId: fileId,
+      range: `'${VENTAS_TAB}'`,
+      valueRenderOption: "UNFORMATTED_VALUE",
+      dateTimeRenderOption: "SERIAL_NUMBER",
+    });
+    const values: any[][] = (resp.data.values ?? []) as any[][];
+    // Índices 0-based del reporte de ventas.
+    const V = { FECHA: 5, BODEGA: 9, ZONA: 14, ARTICULO: 28, DESCRIPCION: 29, CANTIDAD: 34, GALONES: 36 };
+
+    const agg = new Map<string, any>();
+    for (let i = 0; i < values.length; i++) {
+      const row = values[i] ?? [];
+      const periodo = periodoDe(row[V.FECHA]);
+      if (!periodo) continue; // salta encabezados / filas sin fecha
+      const bod = String(row[V.BODEGA] ?? "").trim();
+      const codigo = MAP[bod];
+      if (!codigo || !CODIGOS_EXTERNOS.has(codigo)) continue; // solo bodegas externas
+      const articulo = String(row[V.ARTICULO] ?? "").trim();
+      if (!articulo) continue;
+      const key = `${periodo}|${codigo}|${articulo}`;
+      const cur = agg.get(key) ?? {
+        periodo,
+        codigo,
+        articulo,
+        descripcion: String(row[V.DESCRIPCION] ?? "").trim(),
+        zona: String(row[V.ZONA] ?? "").trim(),
+        cantidad: 0,
+        galones: 0,
+      };
+      cur.cantidad += nnum(row[V.CANTIDAD]);
+      cur.galones += nnum(row[V.GALONES]);
+      agg.set(key, cur);
+    }
+    const filas = Array.from(agg.values());
+    // Reemplazar completo (idempotente).
+    await admin.from("ventas_detalle").delete().gte("id", 0);
+    for (let i = 0; i < filas.length; i += 1000) {
+      const { error } = await admin.from("ventas_detalle").insert(filas.slice(i, i + 1000));
+      if (error) throw new Error(`ventas_detalle: ${error.message}`);
+    }
+    await admin.from("sync_log").insert({
+      fuente: "drive-ventas",
+      archivo: VENTAS_TAB,
+      fecha_snapshot: fecha,
+      filas: filas.length,
+      exito: true,
+    });
+    return { ok: true, archivo: VENTAS_TAB, fecha, filas: filas.length };
+  } catch (e: any) {
+    const msg = e?.message ?? "Error desconocido";
+    await admin.from("sync_log").insert({ fuente: "drive-ventas", fecha_snapshot: fecha, filas: 0, exito: false, error: msg });
+    return { ok: false, error: msg };
+  }
+}
+
 export async function sincronizarInventario(): Promise<SyncResult> {
   const admin = createAdminClient();
   const fecha = fechaBogota();
