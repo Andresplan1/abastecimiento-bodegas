@@ -1,5 +1,6 @@
 import { google } from "googleapis";
 import ExcelJS from "exceljs";
+import { Readable } from "node:stream";
 import { createAdminClient } from "@/lib/supabase/server";
 
 // Mapeo del código de bodega del archivo de inventario -> código de bodega del sistema.
@@ -470,7 +471,6 @@ export async function sincronizarVentas(): Promise<SyncResult> {
   const fecha = fechaBogota();
   try {
     const { nombre, buf } = await bufferVentas();
-    const { Readable } = await import("node:stream");
 
     // Detecta la fila de encabezados y mapea las columnas que necesitamos.
     const OBJETIVO: Record<string, string> = {
