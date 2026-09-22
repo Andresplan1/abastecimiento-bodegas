@@ -46,6 +46,7 @@ export default async function InventarioPage({
   const { data: syncData } = await supabase
     .from("sync_log")
     .select("archivo, fecha_snapshot, exito, error, created_at")
+    .eq("fuente", "drive")
     .order("created_at", { ascending: false })
     .limit(1);
   const ultSync = syncData?.[0] as any;
@@ -59,11 +60,11 @@ export default async function InventarioPage({
             Solo consulta. Inventario al {fecha}.
             {ultSync?.exito && (
               <span className="text-green-600">
-                {" "}· sincronizado desde Drive ({new Date(ultSync.created_at).toLocaleString("es-CO")})
+                {" "}· sincronizado desde <b>{ultSync.archivo}</b> ({new Date(ultSync.created_at).toLocaleString("es-CO")})
               </span>
             )}
             {ultSync && !ultSync.exito && (
-              <span className="text-red-600"> · última sincronización falló: {ultSync.error}</span>
+              <span className="text-red-600"> · última sincronización de inventario falló: {ultSync.error}</span>
             )}
           </p>
           {profile.rol === "admin" && (

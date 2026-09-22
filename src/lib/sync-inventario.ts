@@ -64,10 +64,13 @@ async function descargarArchivoReciente(): Promise<{ nombre: string; buf: Buffer
   });
   const files = (list.data.files ?? []).filter((f) => {
     const m = f.mimeType || "";
+    const n = (f.name || "").toLowerCase();
     return (
       m === "application/vnd.google-apps.spreadsheet" ||
       m === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
-      (f.name || "").toLowerCase().endsWith(".xlsx")
+      m === "application/vnd.ms-excel.sheet.macroEnabled.12" ||
+      n.endsWith(".xlsx") ||
+      n.endsWith(".xlsm")
     );
   });
   if (files.length === 0) throw new Error("No se encontró ningún archivo de inventario en la carpeta de Drive");
