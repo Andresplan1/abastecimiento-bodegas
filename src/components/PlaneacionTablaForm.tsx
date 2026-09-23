@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { num, nf1, kilos, KG_POR_GALON } from "@/lib/format";
+import { ABC_COLORS } from "@/lib/abc";
 import { guardarBorrador, enviarALogistica } from "@/app/(app)/planeacion/actions";
 
 export interface FilaPlan {
@@ -13,18 +14,23 @@ export interface FilaPlan {
   galones_por_unidad: number;
   sugerido: number;
   asignada_actual: number | null;
+  abc?: string | null;
 }
 
-// Días objetivo de cobertura para la sugerencia.
+// Días objetivo de cobertura para la sugerencia y tope máximo.
 const DIAS_OBJETIVO = 15;
+const DIAS_TOPE = 30;
 
-// Cantidad sugerida = lo que falta para cubrir DIAS_OBJETIVO días de consumo.
-// Si no hay consumo, no sugiere (0).
+// Cantidad sugerida = lo que falta para cubrir ~DIAS_OBJETIVO días de consumo,
+// SIN pasar de DIAS_TOPE (30) días de cobertura total. Sin consumo, no sugiere.
 function sugerir(f: FilaPlan): number {
   const consumo = Number(f.consumo_mes_zona) || 0;
   if (consumo <= 0) return 0;
-  const objetivo = Math.ceil((consumo / 30) * DIAS_OBJETIVO);
-  return Math.max(0, objetivo - (Number(f.inv_satelite) || 0));
+  const inv = Number(f.inv_satelite) || 0;
+  const cd = consumo / 30; // consumo diario
+  // meta: cubrir 15 días (redondeo hacia arriba) pero sin exceder 30 días.
+  const meta = Math.min(Math.ceil(cd * DIAS_OBJETIVO), Math.floor(cd * DIAS_TOPE));
+  return Math.max(0, meta - inv);
 }
 
 export default function PlaneacionTablaForm({
@@ -176,6 +182,7 @@ export default function PlaneacionTablaForm({
           <thead className="text-left text-gray-500 border-b sticky top-0 bg-gray-50 z-10">
             <tr>
               <th className="py-2 px-3">Producto</th>
+              <th className="py-2 px-3 text-center">ABC</th>
               <th className="py-2 px-3 text-right">Inv. satélite</th>
               <th className="py-2 px-3 text-right">Inv. propio A11-001<br /><span className="font-normal text-[10px]">(disponible)</span></th>
               <th className="py-2 px-3 text-right">Consumo prom/mes<br /><span className="font-normal text-[10px]">(zona)</span></th>
@@ -210,6 +217,19 @@ export default function PlaneacionTablaForm({
                       <span className="ml-2 text-[10px] font-semibold text-red-600 bg-red-100 rounded px-1.5 py-0.5 align-middle">
                         inventario sin rotación
                       </span>
+                    )}
+                  </td>
+                  <td className="py-1.5 px-3 text-center">
+                    {r.abc ? (
+                      <span
+                        className="inline-block rounded px-1.5 py-0.5 text-[11px] font-bold text-white"
+                        style={{ background: ABC_COLORS[r.abc] ?? "#9ca3af" }}
+                        title="Clasificación ABC-Tendencia (rotación últimos 10 meses)"
+                      >
+                        {r.abc}
+                      </span>
+                    ) : (
+                      <span className="text-gray-300">—</span>
                     )}
                   </td>
                   <td className={`py-1.5 px-3 text-right ${sinRotacion ? "text-red-600 font-semibold" : ""}`}>
@@ -255,6 +275,7 @@ export default function PlaneacionTablaForm({
               <td></td>
               <td></td>
               <td></td>
+              <td></td>
               <td className="py-2 px-3 text-right">{num(totalUnid)}</td>
               <td className="py-2 px-3 text-right text-brand">{nf1.format(totalKilos)} kg</td>
             </tr>
@@ -264,7 +285,9 @@ export default function PlaneacionTablaForm({
       <p className="text-xs text-gray-400 mt-2">
         Kilos ≈ unidades × galones/unidad × {KG_POR_GALON} kg/galón (densidad promedio, ajustable por SKU).
         Los campos en <span className="text-amber-600">ámbar</span> superan el inventario disponible en la bodega
-        principal A11-001. La sugerencia busca cubrir <b>15 días</b> de consumo (si no hay consumo, sugiere 0). Las
+        principal A11-001. La sugerencia busca cubrir <b>15 días</b> de consumo, <b>sin pasar de 30 días</b> de
+        cobertura (si no hay consumo, sugiere 0). La columna <b>ABC</b> es la clasificación ABC-Tendencia (rotación de
+        los últimos 10 meses; A = alta rotación … E = sin rotación, con signo de tendencia + / −). Las
         filas en <span className="text-red-600">rojo</span> tienen inventario en la satélite <b>sin consumo</b> (no
         rota): revísalas. Solo se envían a logística las líneas con cantidad mayor a 0.
       </p>

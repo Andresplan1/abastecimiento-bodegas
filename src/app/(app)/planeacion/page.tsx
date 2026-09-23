@@ -27,7 +27,7 @@ export default async function PlaneacionPage({
   const bodegaId = Number(searchParams.bodega) || bodegas[0]?.id;
   const periodo = searchParams.periodo || periodoDefault();
 
-  const [tabla, asig] = await Promise.all([
+  const [tabla, asig, abc] = await Promise.all([
     supabase.rpc("rpc_planeacion_tabla", { p_bodega: bodegaId, p_meses: 12 }),
     supabase
       .from("asignaciones")
@@ -35,10 +35,14 @@ export default async function PlaneacionPage({
       .eq("bodega_id", bodegaId)
       .eq("periodo", periodo)
       .eq("tipo", "abastecer"),
+    supabase.rpc("rpc_abc_articulos", { p_bodega: bodegaId }),
   ]);
 
   const asignadaPorArt = new Map<string, number>();
   (asig.data ?? []).forEach((a: any) => asignadaPorArt.set(a.articulo, Number(a.cantidad_asignada)));
+
+  const abcPorArt = new Map<string, string>();
+  (abc.data ?? []).forEach((a: any) => abcPorArt.set(a.articulo, a.abc_tend));
 
   const filas: FilaPlan[] = (tabla.data ?? []).map((r: any) => ({
     articulo: r.articulo,
@@ -49,6 +53,7 @@ export default async function PlaneacionPage({
     galones_por_unidad: Number(r.galones_por_unidad),
     sugerido: Number(r.sugerido),
     asignada_actual: asignadaPorArt.has(r.articulo) ? asignadaPorArt.get(r.articulo)! : null,
+    abc: abcPorArt.get(r.articulo) ?? null,
   }));
 
   const bodegaSel = bodegas.find((b) => b.id === bodegaId);
