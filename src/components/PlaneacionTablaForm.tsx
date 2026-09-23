@@ -181,16 +181,28 @@ export default function PlaneacionTablaForm({
               const consumo = Number(r.consumo_mes_zona) || 0;
               const diasHoy = consumo > 0 ? (r.inv_satelite / consumo) * 30 : null;
               const diasEnvio = consumo > 0 ? ((r.inv_satelite + c) / consumo) * 30 : null;
+              // Inventario en la satélite pero SIN consumo (no rota): resaltar en rojo.
+              const sinRotacion = consumo === 0 && r.inv_satelite > 0;
               const colorDias = (d: number | null) =>
                 d === null ? "text-gray-400" : d < 15 ? "text-red-600" : d < 30 ? "text-amber-600" : "text-green-600";
               return (
-                <tr key={r.articulo} className={`border-b border-gray-50 hover:bg-gray-50 ${matches(r) ? "" : "hidden"}`}>
+                <tr
+                  key={r.articulo}
+                  className={`border-b border-gray-50 ${sinRotacion ? "bg-red-50" : "hover:bg-gray-50"} ${matches(r) ? "" : "hidden"}`}
+                >
                   <td className="py-1.5 px-3">
                     <span className="font-mono text-xs text-gray-500">{r.articulo}</span>
                     <br />
                     <span className="text-gray-800">{r.descripcion}</span>
+                    {sinRotacion && (
+                      <span className="ml-2 text-[10px] font-semibold text-red-600 bg-red-100 rounded px-1.5 py-0.5 align-middle">
+                        inventario sin rotación
+                      </span>
+                    )}
                   </td>
-                  <td className="py-1.5 px-3 text-right">{num(r.inv_satelite)}</td>
+                  <td className={`py-1.5 px-3 text-right ${sinRotacion ? "text-red-600 font-semibold" : ""}`}>
+                    {num(r.inv_satelite)}
+                  </td>
                   <td className={`py-1.5 px-3 text-right ${r.inv_principal_disp <= 0 ? "text-red-500" : ""}`}>
                     {num(r.inv_principal_disp)}
                   </td>
@@ -240,7 +252,9 @@ export default function PlaneacionTablaForm({
       <p className="text-xs text-gray-400 mt-2">
         Kilos ≈ unidades × galones/unidad × {KG_POR_GALON} kg/galón (densidad promedio, ajustable por SKU).
         Los campos en <span className="text-amber-600">ámbar</span> superan el inventario disponible en la bodega
-        principal A11-001. Solo se envían a logística las líneas con cantidad mayor a 0.
+        principal A11-001. La sugerencia busca cubrir <b>15 días</b> de consumo (si no hay consumo, sugiere 0). Las
+        filas en <span className="text-red-600">rojo</span> tienen inventario en la satélite <b>sin consumo</b> (no
+        rota): revísalas. Solo se envían a logística las líneas con cantidad mayor a 0.
       </p>
 
       {verResumen && (
