@@ -15,6 +15,18 @@ export interface FilaPlan {
   asignada_actual: number | null;
 }
 
+// Días objetivo de cobertura para la sugerencia.
+const DIAS_OBJETIVO = 15;
+
+// Cantidad sugerida = lo que falta para cubrir DIAS_OBJETIVO días de consumo.
+// Si no hay consumo, no sugiere (0).
+function sugerir(f: FilaPlan): number {
+  const consumo = Number(f.consumo_mes_zona) || 0;
+  if (consumo <= 0) return 0;
+  const objetivo = Math.ceil((consumo / 30) * DIAS_OBJETIVO);
+  return Math.max(0, objetivo - (Number(f.inv_satelite) || 0));
+}
+
 export default function PlaneacionTablaForm({
   filas,
   periodo,
@@ -30,7 +42,7 @@ export default function PlaneacionTablaForm({
   const [verResumen, setVerResumen] = useState(false);
   const [cant, setCant] = useState<Record<string, number>>(() => {
     const o: Record<string, number> = {};
-    filas.forEach((f) => (o[f.articulo] = f.asignada_actual ?? Math.round(f.sugerido) ?? 0));
+    filas.forEach((f) => (o[f.articulo] = f.asignada_actual ?? sugerir(f)));
     return o;
   });
 
@@ -214,7 +226,7 @@ export default function PlaneacionTablaForm({
                     {diasEnvio === null ? "—" : nf1.format(diasEnvio)}
                   </td>
                   <td className="py-1.5 px-3 text-right">
-                    <input type="hidden" name={`sug::${r.articulo}`} value={Math.round(r.sugerido) || 0} />
+                    <input type="hidden" name={`sug::${r.articulo}`} value={sugerir(r)} />
                     <input
                       name={`art::${r.articulo}`}
                       type="number"

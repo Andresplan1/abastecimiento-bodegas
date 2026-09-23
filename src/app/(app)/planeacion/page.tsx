@@ -75,6 +75,7 @@ export default async function PlaneacionPage({
             <p className="text-sm text-gray-500">No hay datos para esta bodega.</p>
           ) : (
             <PlaneacionTablaForm
+              key={`${bodegaId}-${periodo}`}
               filas={filas}
               periodo={periodo}
               bodegaId={bodegaId}
