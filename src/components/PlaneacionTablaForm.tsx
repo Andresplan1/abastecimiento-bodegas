@@ -33,6 +33,22 @@ function sugerir(f: FilaPlan): number {
   return Math.max(0, meta - inv);
 }
 
+// Máximo que se puede enviar sin que la cobertura total pase de 30 días.
+// Sin consumo no aplica tope (∞).
+function maxEnviar30(f: FilaPlan): number {
+  const consumo = Number(f.consumo_mes_zona) || 0;
+  if (consumo <= 0) return Infinity;
+  const inv = Number(f.inv_satelite) || 0;
+  return Math.max(0, Math.floor((consumo / 30) * DIAS_TOPE) - inv);
+}
+
+// Valor por defecto del campo "A enviar": la sugerencia, o lo guardado, pero
+// SIEMPRE topado a 30 días de cobertura (para no arrastrar borradores viejos).
+function valorInicial(f: FilaPlan): number {
+  const base = f.asignada_actual ?? sugerir(f);
+  return Math.min(base, maxEnviar30(f));
+}
+
 export default function PlaneacionTablaForm({
   filas,
   periodo,
@@ -48,7 +64,7 @@ export default function PlaneacionTablaForm({
   const [verResumen, setVerResumen] = useState(false);
   const [cant, setCant] = useState<Record<string, number>>(() => {
     const o: Record<string, number> = {};
-    filas.forEach((f) => (o[f.articulo] = f.asignada_actual ?? sugerir(f)));
+    filas.forEach((f) => (o[f.articulo] = valorInicial(f)));
     return o;
   });
 
