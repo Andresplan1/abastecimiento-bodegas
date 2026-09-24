@@ -5,9 +5,13 @@ import { ESTADOS } from "@/lib/types";
 import type { EstadoAsignacion, Rol } from "@/lib/types";
 import { num, nf1 } from "@/lib/format";
 import {
+  cargarTraslado,
+  revisarTrasladoEnSheet,
+  confirmarDespachoManual,
+  confirmarEntregaManual,
+  liberar,
   marcarDespachado,
   confirmarRecepcion,
-  liberar,
   eliminarPedido,
 } from "@/app/(app)/abastecimiento/actions";
 
@@ -28,6 +32,11 @@ export interface Grupo {
   totalCantidad: number;
   totalKilos: number;
   lineas: Linea[];
+  trn?: string | null;
+  traslado_pdf_url?: string | null;
+  prueba_entrega_url?: string | null;
+  motivo_rechazo?: string | null;
+  aprobado_total?: boolean | null;
 }
 
 export default function PedidoCard({
@@ -42,8 +51,8 @@ export default function PedidoCard({
   const est = ESTADOS[g.estado];
   const dev = g.tipo === "devolver";
 
-  const puedeDespachar = ["logistica", "admin"].includes(rol);
-  const puedeRecibir = dev ? ["logistica", "planeacion", "admin"].includes(rol) : ["jefe_bodega", "admin"].includes(rol);
+  const esLogistica = ["logistica", "admin"].includes(rol);
+  const esPlaneacion = ["planeacion", "admin"].includes(rol);
 
   function Hidden() {
     return (
@@ -87,34 +96,151 @@ export default function PedidoCard({
         </div>
       </div>
 
+      {/* Datos del traslado, si existen */}
+      {(g.trn || g.traslado_pdf_url || g.prueba_entrega_url) && (
+        <div className="mt-3 text-xs text-gray-600 space-y-1 bg-gray-50 rounded-lg p-2">
+          {g.trn && (
+            <div>
+              TRN: <span className="font-mono font-semibold">{g.trn}</span>
+            </div>
+          )}
+          {g.traslado_pdf_url && (
+            <div>
+              <a href={g.traslado_pdf_url} target="_blank" rel="noreferrer" className="text-brand underline">
+                Ver PDF del traslado
+              </a>
+            </div>
+          )}
+          {g.prueba_entrega_url && (
+            <div>
+              <a href={g.prueba_entrega_url} target="_blank" rel="noreferrer" className="text-brand underline">
+                Ver prueba de entrega
+              </a>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Rechazo: motivo */}
+      {g.estado === "rechazado" && (
+        <div className="mt-3 text-sm bg-red-50 border border-red-100 rounded-lg p-3 text-red-700">
+          <b>Rechazado por el jefe.</b> {g.motivo_rechazo ? `Motivo: ${g.motivo_rechazo}` : ""}
+          {esPlaneacion && (
+            <div className="mt-2">
+              <a href="/planeacion" className="btn-primary text-xs inline-block">
+                Corregir en planeación
+              </a>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Aprobado parcial: aviso */}
+      {!dev && g.aprobado_total === false && ["aprobado", "traslado_cargado", "en_transito", "recibido", "liberado"].includes(g.estado) && (
+        <p className="mt-2 text-xs text-amber-700">✂️ Aprobado con ajustes (cantidades parciales).</p>
+      )}
+
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" onClick={() => setAbierto(true)} className="btn-ghost text-xs">
           Ver detalle del pedido
         </button>
-        {puedeDespachar && g.estado === "asignado" && (
-          <form action={marcarDespachado}>
+
+        {/* --- ABASTECER: pasos del flujo --- */}
+        {!dev && g.estado === "pendiente_aprobacion" && (
+          <span className="text-xs text-amber-700 self-center">⏳ Esperando aprobación del jefe de bodega (por correo).</span>
+        )}
+
+        {!dev && g.estado === "aprobado" && esLogistica && (
+          <form action={cargarTraslado} className="w-full mt-1 bg-emerald-50 border border-emerald-100 rounded-lg p-3 space-y-2">
             <Hidden />
-            <button className="btn-primary text-xs">{dev ? "Marcar recogido" : "Marcar despachado"}</button>
+            <p className="text-xs font-semibold text-emerald-800">Realiza el traslado y súbelo aquí:</p>
+            <input
+              name="trn"
+              placeholder="Número TRN (ej. TRN-0036871)"
+              required
+              className="w-full text-sm border border-gray-300 rounded-md px-3 py-2"
+            />
+            <input
+              name="archivo"
+              type="file"
+              accept="application/pdf,image/*"
+              className="w-full text-xs"
+            />
+            <button className="btn-primary text-xs">Cargar traslado</button>
           </form>
         )}
-        {puedeRecibir && g.estado === "en_transito" && (
-          <form action={confirmarRecepcion}>
-            <Hidden />
-            <button className="btn-primary text-xs">{dev ? "Confirmar recepción en planta" : "Confirmar recepción"}</button>
-          </form>
+        {!dev && g.estado === "aprobado" && !esLogistica && (
+          <span className="text-xs text-emerald-700 self-center">✅ Aprobado. Logística realizará el traslado.</span>
         )}
-        {puedeRecibir && g.estado === "recibido" && (
+
+        {!dev && g.estado === "traslado_cargado" && (
+          <>
+            <form action={revisarTrasladoEnSheet}>
+              <Hidden />
+              <button className="btn-primary text-xs">Revisar despacho en el Sheet</button>
+            </form>
+            {esLogistica && (
+              <form action={confirmarDespachoManual}>
+                <Hidden />
+                <button className="btn-ghost text-xs">Marcar despachado (manual)</button>
+              </form>
+            )}
+          </>
+        )}
+
+        {!dev && g.estado === "en_transito" && (
+          <>
+            <form action={revisarTrasladoEnSheet}>
+              <Hidden />
+              <button className="btn-primary text-xs">Revisar entrega en el Sheet</button>
+            </form>
+            {esLogistica && (
+              <form action={confirmarEntregaManual}>
+                <Hidden />
+                <button className="btn-ghost text-xs">Confirmar entrega (manual)</button>
+              </form>
+            )}
+          </>
+        )}
+
+        {!dev && g.estado === "recibido" && esPlaneacion && (
           <form action={liberar}>
             <Hidden />
-            <button className="btn-primary text-xs">{dev ? "Cerrar devolución" : "Liberar producto"}</button>
+            <button className="btn-primary text-xs">Liberar producto</button>
           </form>
         )}
+        {!dev && g.estado === "recibido" && !esPlaneacion && (
+          <span className="text-xs text-indigo-700 self-center">📦 Entregado. Planeación liberará el producto.</span>
+        )}
+
+        {/* --- DEVOLVER: flujo existente --- */}
+        {dev && esLogistica && g.estado === "asignado" && (
+          <form action={marcarDespachado}>
+            <Hidden />
+            <button className="btn-primary text-xs">Marcar recogido</button>
+          </form>
+        )}
+        {dev && ["logistica", "planeacion", "admin"].includes(rol) && g.estado === "en_transito" && (
+          <form action={confirmarRecepcion}>
+            <Hidden />
+            <button className="btn-primary text-xs">Confirmar recepción en planta</button>
+          </form>
+        )}
+        {dev && ["logistica", "planeacion", "admin"].includes(rol) && g.estado === "recibido" && (
+          <form action={liberar}>
+            <Hidden />
+            <button className="btn-primary text-xs">Cerrar devolución</button>
+          </form>
+        )}
+
+        {/* Cierre */}
         {g.estado === "liberado" && (
           <span className="text-xs text-green-600 self-center">
             {dev ? "✓ Devolución recibida en planta" : "✓ Producto disponible en bodega"}
           </span>
         )}
-        {(rol === "admin" || rol === "planeacion") && (
+
+        {esPlaneacion && (
           <form action={eliminarPedido} className="ml-auto">
             <Hidden />
             <button
@@ -140,6 +266,7 @@ export default function PedidoCard({
                 </h3>
                 <p className="text-sm text-gray-500">
                   {g.ciudad} · Periodo {g.periodo.slice(0, 7)} · {est.label}
+                  {g.trn ? ` · TRN ${g.trn}` : ""}
                 </p>
               </div>
               <div className="p-5">

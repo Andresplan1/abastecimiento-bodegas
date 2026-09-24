@@ -6,6 +6,8 @@ import PedidoCard, { type Grupo } from "@/components/PedidoCard";
 
 export const dynamic = "force-dynamic";
 
+const ESTADOS_APROBADOS = ["aprobado", "traslado_cargado", "en_transito", "recibido", "liberado"];
+
 export default async function AbastecimientoPage() {
   const profile = await requireProfile();
   const supabase = createClient();
@@ -17,38 +19,57 @@ export default async function AbastecimientoPage() {
     bodegasVendedor = (data ?? []).map((r: any) => r.bodega_id);
   }
 
-  const { data } = await supabase
-    .from("asignaciones")
-    .select(
-      "periodo, bodega_id, estado, tipo, cantidad_asignada, articulo, bodegas(nombre, ciudad), productos(descripcion, galones_por_unidad)"
-    )
-    .neq("estado", "borrador")
-    .order("periodo", { ascending: false });
+  const [{ data }, { data: headers }] = await Promise.all([
+    supabase
+      .from("asignaciones")
+      .select(
+        "periodo, bodega_id, estado, tipo, cantidad_asignada, cantidad_aprobada, articulo, bodegas(nombre, ciudad), productos(descripcion, galones_por_unidad)"
+      )
+      .neq("estado", "borrador")
+      .order("periodo", { ascending: false }),
+    supabase.from("pedidos_traslado").select("*"),
+  ]);
+
+  const hdrMap = new Map<string, any>();
+  (headers ?? []).forEach((h: any) => hdrMap.set(`${h.periodo}__${h.bodega_id}__${h.tipo}`, h));
 
   let filas = (data ?? []) as any[];
   if (bodegasVendedor) filas = filas.filter((f) => bodegasVendedor!.includes(f.bodega_id));
   if (profile.rol === "jefe_bodega" && profile.bodega_id)
     filas = filas.filter((f) => f.bodega_id === profile.bodega_id);
 
-  // Agrupar por periodo + bodega, con sus líneas y kilos
+  // Agrupar por periodo + bodega + tipo, con sus líneas y kilos
   const mapa = new Map<string, Grupo>();
   for (const f of filas) {
     const tipo = f.tipo === "devolver" ? "devolver" : "abastecer";
     const key = `${f.periodo}__${f.bodega_id}__${tipo}`;
+    const usarAprobada = ESTADOS_APROBADOS.includes(f.estado);
+    const cantidad = usarAprobada
+      ? Number(f.cantidad_aprobada ?? f.cantidad_asignada ?? 0)
+      : Number(f.cantidad_asignada ?? 0);
+    if (usarAprobada && cantidad <= 0) continue; // líneas no aprobadas se ocultan
+
     const g =
       mapa.get(key) ??
-      ({
-        periodo: f.periodo,
-        bodega_id: f.bodega_id,
-        bodega: f.bodegas?.nombre ?? "",
-        ciudad: f.bodegas?.ciudad ?? null,
-        estado: f.estado as EstadoAsignacion,
-        tipo,
-        totalCantidad: 0,
-        totalKilos: 0,
-        lineas: [],
-      } as Grupo);
-    const cantidad = Number(f.cantidad_asignada ?? 0);
+      (() => {
+        const h = hdrMap.get(key);
+        return {
+          periodo: f.periodo,
+          bodega_id: f.bodega_id,
+          bodega: f.bodegas?.nombre ?? "",
+          ciudad: f.bodegas?.ciudad ?? null,
+          estado: f.estado as EstadoAsignacion,
+          tipo,
+          totalCantidad: 0,
+          totalKilos: 0,
+          lineas: [],
+          trn: h?.trn ?? null,
+          traslado_pdf_url: h?.traslado_pdf_url ?? null,
+          prueba_entrega_url: h?.prueba_entrega_url ?? null,
+          motivo_rechazo: h?.motivo_rechazo ?? null,
+          aprobado_total: h?.aprobado_total ?? null,
+        } as Grupo;
+      })();
     const kg = kilos(cantidad, Number(f.productos?.galones_por_unidad ?? 0));
     g.lineas.push({
       articulo: f.articulo,
@@ -67,14 +88,14 @@ export default async function AbastecimientoPage() {
       <div>
         <h1 className="text-2xl font-bold text-gray-800">Flujo de abastecimiento</h1>
         <p className="text-gray-500 text-sm">
-          Seguimiento: planeación asigna → logística despacha → jefe de bodega confirma y libera. Abre cada pedido
-          para ver el listado de productos y kilos.
+          Planeación arma el pedido → el jefe de bodega aprueba por correo → logística sube el traslado (PDF + TRN) →
+          el aplicativo confirma el despacho y la entrega desde el Sheet → planeación libera el producto.
         </p>
       </div>
 
       {grupos.length === 0 && (
         <div className="card p-8 text-center text-gray-500 text-sm">
-          Aún no hay abastecimientos enviados. Planeación debe asignar cantidades y enviarlas a logística.
+          Aún no hay pedidos en el flujo. Planeación debe armar las cantidades y enviarlas a aprobación.
         </div>
       )}
 

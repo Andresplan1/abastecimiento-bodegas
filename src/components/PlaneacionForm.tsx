@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { num, nf1 } from "@/lib/format";
-import { guardarBorrador, enviarALogistica } from "@/app/(app)/planeacion/actions";
+import { guardarBorrador, enviarAAprobacion } from "@/app/(app)/planeacion/actions";
 
 interface Fila {
   articulo: string;
@@ -52,11 +52,11 @@ export default function PlaneacionForm({
             Guardar borrador
           </button>
           <button
-            formAction={enviarALogistica}
+            formAction={enviarAAprobacion}
             className="btn-primary"
             onClick={() => setEnviando(true)}
           >
-            Enviar a logística
+            Enviar a aprobación
           </button>
         </div>
       </div>

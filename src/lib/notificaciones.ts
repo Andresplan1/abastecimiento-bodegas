@@ -1,10 +1,90 @@
 import { createAdminClient } from "@/lib/supabase/server";
 import { enviarCorreo, plantilla } from "@/lib/email";
-import { num } from "@/lib/format";
+import { num, nf1, kilos } from "@/lib/format";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "";
 
-type Tipo = "asignado" | "despachado" | "liberado";
+// Cuadro completo (artículo, descripción, cantidad, kilos + totales) para los
+// correos del flujo. `campo` decide qué cantidad mostrar: la asignada por
+// planeación o la aprobada por el jefe (con respaldo a la asignada).
+async function cuadroHtml(
+  admin: ReturnType<typeof createAdminClient>,
+  periodo: string,
+  bodegaId: number,
+  campo: "cantidad_asignada" | "cantidad_aprobada" = "cantidad_asignada",
+  tipoMov: TipoMov = "abastecer"
+) {
+  const { data } = await admin
+    .from("asignaciones")
+    .select("articulo, cantidad_asignada, cantidad_aprobada, productos(descripcion, galones_por_unidad)")
+    .eq("periodo", periodo)
+    .eq("bodega_id", bodegaId)
+    .eq("tipo", tipoMov);
+
+  let totalCant = 0;
+  let totalKg = 0;
+  const filas = (data ?? [])
+    .map((r: any) => {
+      const cant =
+        campo === "cantidad_aprobada"
+          ? Number(r.cantidad_aprobada ?? r.cantidad_asignada ?? 0)
+          : Number(r.cantidad_asignada ?? 0);
+      if (cant <= 0) return "";
+      const kg = kilos(cant, Number(r.productos?.galones_por_unidad ?? 0));
+      totalCant += cant;
+      totalKg += kg;
+      return `<tr>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;font-size:12px">${r.articulo}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee">${r.productos?.descripcion ?? ""}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${num(cant)}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${kg > 0 ? nf1.format(kg) : "—"}</td>
+      </tr>`;
+    })
+    .join("");
+
+  const tabla = `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:8px">
+    <thead><tr style="background:#f3f4f6">
+      <th style="padding:8px;text-align:left">Artículo</th>
+      <th style="padding:8px;text-align:left">Descripción</th>
+      <th style="padding:8px;text-align:right">Cantidad</th>
+      <th style="padding:8px;text-align:right">Kilos</th>
+    </tr></thead><tbody>${filas}</tbody>
+    <tfoot><tr style="background:#f9fafb;font-weight:bold">
+      <td style="padding:8px" colspan="2">Total del envío</td>
+      <td style="padding:8px;text-align:right">${num(totalCant)}</td>
+      <td style="padding:8px;text-align:right">${nf1.format(totalKg)} kg</td>
+    </tr></tfoot></table>`;
+
+  return { tabla, totalCant, totalKg };
+}
+
+// Botón grande de color para los correos (más visible para el jefe de bodega).
+function boton(url: string, texto: string, color = "#3B2860") {
+  return `<a href="${url}" style="background:${color};color:#fff;text-decoration:none;padding:14px 26px;border-radius:10px;display:inline-block;font-size:16px;font-weight:bold;margin:6px 6px 0 0">${texto}</a>`;
+}
+
+// Encuentra el correo del jefe de la bodega: primero bodegas.jefe_email,
+// si no, un usuario con rol jefe_bodega asignado a esa bodega.
+async function jefeDeBodega(admin: ReturnType<typeof createAdminClient>, bodega: any): Promise<string[]> {
+  if (bodega?.jefe_email) return [String(bodega.jefe_email)];
+  const { data } = await admin
+    .from("profiles")
+    .select("email")
+    .eq("rol", "jefe_bodega")
+    .eq("bodega_id", bodega?.id)
+    .eq("activo", true);
+  return (data ?? []).map((p: any) => p.email).filter(Boolean);
+}
+
+type Tipo =
+  | "asignado"
+  | "despachado"
+  | "liberado"
+  | "aprobacion_jefe"
+  | "informativo_jefe"
+  | "aprobado_comerciales"
+  | "solicitud_traslado"
+  | "rechazo_planeacion";
 
 type TipoMov = "abastecer" | "devolver";
 
@@ -187,5 +267,154 @@ export async function notificarLiberado(
   );
   const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
   await registrar(admin, "liberado", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
+  return res;
+}
+
+// =============================================================================
+//  FLUJO DE APROBACIÓN (abastecer)
+// =============================================================================
+
+// A) Equitel: pide aprobación al jefe de la bodega (correo con botón a la página).
+export async function notificarAprobacionJefe(
+  periodo: string,
+  bodegaId: number,
+  token: string,
+  creadoPor?: string
+) {
+  const admin = createAdminClient();
+  const bodega = await bodegaInfo(admin, bodegaId);
+  const to = await jefeDeBodega(admin, bodega);
+  const { tabla, totalKg } = await cuadroHtml(admin, periodo, bodegaId, "cantidad_asignada");
+  const url = `${APP_URL}/aprobar/${token}`;
+
+  const asunto = `Aprobar envío a ${bodega?.nombre} (${periodo.slice(0, 7)})`;
+  const cuerpo = plantilla(
+    `Envío por aprobar · ${bodega?.nombre}`,
+    `<p>Hola${bodega?.jefe_nombre ? " " + bodega.jefe_nombre : ""},</p>
+     <p>Planeación preparó el siguiente envío para <b>${bodega?.nombre}</b> (periodo ${periodo.slice(0, 7)}).
+        Por favor revísalo y respóndenos: puedes <b>aprobar todo</b>, <b>aprobar solo lo que quepa</b> ajustando cantidades,
+        o <b>rechazarlo</b> indicando el motivo.</p>
+     ${tabla}
+     <p style="margin-top:8px">Total del envío: <b>${nf1.format(totalKg)} kg</b>.</p>
+     <div style="margin-top:18px">${boton(url, "Abrir para aprobar o ajustar", "#0f7a3a")}</div>
+     <p style="font-size:12px;color:#6b7280;margin-top:16px">No necesitas usuario ni contraseña. El botón te lleva a una página segura de esta solicitud.</p>`
+  );
+  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
+  await registrar(admin, "aprobacion_jefe", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
+  return res;
+}
+
+// B) OL&T: solo informativo (siempre reciben lo despachado; no requiere respuesta).
+export async function notificarInformativoJefe(
+  periodo: string,
+  bodegaId: number,
+  creadoPor?: string
+) {
+  const admin = createAdminClient();
+  const bodega = await bodegaInfo(admin, bodegaId);
+  const to = await jefeDeBodega(admin, bodega);
+  const { tabla, totalKg } = await cuadroHtml(admin, periodo, bodegaId, "cantidad_asignada");
+
+  const asunto = `Envío programado a ${bodega?.nombre} (${periodo.slice(0, 7)})`;
+  const cuerpo = plantilla(
+    `Envío programado · ${bodega?.nombre}`,
+    `<p>Hola${bodega?.jefe_nombre ? " " + bodega.jefe_nombre : ""},</p>
+     <p>Te informamos que se programó el siguiente envío para <b>${bodega?.nombre}</b> (periodo ${periodo.slice(0, 7)}).
+        Es solo informativo; no requiere aprobación.</p>
+     ${tabla}
+     <p style="margin-top:8px">Total del envío: <b>${nf1.format(totalKg)} kg</b>.</p>`
+  );
+  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
+  await registrar(admin, "informativo_jefe", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
+  return res;
+}
+
+// C) Al APROBARSE: avisa a los comerciales de la zona qué se va a enviar.
+export async function notificarComerciales(
+  periodo: string,
+  bodegaId: number,
+  creadoPor?: string
+) {
+  const admin = createAdminClient();
+  const bodega = await bodegaInfo(admin, bodegaId);
+  const { data: vb } = await admin
+    .from("vendedor_bodegas")
+    .select("profiles(email, activo)")
+    .eq("bodega_id", bodegaId);
+  const to = Array.from(
+    new Set((vb ?? []).map((r: any) => (r.profiles?.activo ? r.profiles?.email : null)).filter(Boolean))
+  );
+  const { tabla, totalKg } = await cuadroHtml(admin, periodo, bodegaId, "cantidad_aprobada");
+
+  const asunto = `Aprobado envío a ${bodega?.nombre} — productos que llegarán (${periodo.slice(0, 7)})`;
+  const cuerpo = plantilla(
+    `Envío aprobado · ${bodega?.nombre}`,
+    `<p>El jefe de <b>${bodega?.nombre}</b> (${bodega?.ciudad ?? ""}) aprobó el envío del periodo ${periodo.slice(0, 7)}.</p>
+     <p>Estos son los productos y cantidades que llegarán a la bodega. Ténganlo en cuenta para la disponibilidad.</p>
+     ${tabla}
+     <p style="margin-top:8px">Total del envío: <b>${nf1.format(totalKg)} kg</b>.</p>`,
+    `${APP_URL}/abastecimiento`
+  );
+  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
+  await registrar(admin, "aprobado_comerciales", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
+  return res;
+}
+
+// D) Al APROBARSE: solicita a logística realizar el traslado de lo aprobado.
+export async function notificarSolicitudTraslado(
+  periodo: string,
+  bodegaId: number,
+  creadoPor?: string
+) {
+  const admin = createAdminClient();
+  const bodega = await bodegaInfo(admin, bodegaId);
+  const { data: logistica } = await admin
+    .from("profiles")
+    .select("email")
+    .eq("rol", "logistica")
+    .eq("activo", true);
+  const to = (logistica ?? []).map((p: any) => p.email).filter(Boolean);
+  const { tabla, totalKg } = await cuadroHtml(admin, periodo, bodegaId, "cantidad_aprobada");
+
+  const asunto = `Traslado por realizar → ${bodega?.nombre} (${periodo.slice(0, 7)})`;
+  const cuerpo = plantilla(
+    `Traslado por realizar · ${bodega?.nombre}`,
+    `<p>El envío a <b>${bodega?.nombre}</b> (${periodo.slice(0, 7)}) fue aprobado. Por favor realiza el traslado de estas
+        cantidades y sube el <b>PDF del traslado</b> en el aplicativo para continuar el proceso.</p>
+     ${tabla}
+     <p style="margin-top:8px">Total del envío: <b>${nf1.format(totalKg)} kg</b>.</p>`,
+    `${APP_URL}/abastecimiento`
+  );
+  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
+  await registrar(admin, "solicitud_traslado", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
+  return res;
+}
+
+// E) Si el jefe RECHAZA: avisa a planeación para corregir.
+export async function notificarRechazoPlaneacion(
+  periodo: string,
+  bodegaId: number,
+  motivo: string,
+  resueltoPor?: string
+) {
+  const admin = createAdminClient();
+  const bodega = await bodegaInfo(admin, bodegaId);
+  const { data: dest } = await admin
+    .from("profiles")
+    .select("email")
+    .in("rol", ["planeacion", "admin"])
+    .eq("activo", true);
+  const to = (dest ?? []).map((p: any) => p.email).filter(Boolean);
+
+  const asunto = `Rechazado el envío a ${bodega?.nombre} (${periodo.slice(0, 7)})`;
+  const cuerpo = plantilla(
+    `Envío rechazado · ${bodega?.nombre}`,
+    `<p>El jefe de <b>${bodega?.nombre}</b> rechazó el envío del periodo ${periodo.slice(0, 7)}.</p>
+     <p><b>Motivo:</b> ${motivo || "(sin motivo)"}</p>
+     <p>Por favor corrige las cantidades y vuelve a enviarlo a aprobación desde el aplicativo.</p>`,
+    `${APP_URL}/planeacion`
+  );
+  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
+  await registrar(admin, "rechazo_planeacion", periodo, bodegaId, to, asunto, cuerpo, res, resueltoPor);
   return res;
 }

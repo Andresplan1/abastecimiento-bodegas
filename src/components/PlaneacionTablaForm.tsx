@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { num, nf1, kilos, KG_POR_GALON } from "@/lib/format";
 import { ABC_COLORS } from "@/lib/abc";
-import { guardarBorrador, enviarALogistica } from "@/app/(app)/planeacion/actions";
+import { guardarBorrador, enviarAAprobacion } from "@/app/(app)/planeacion/actions";
 
 export interface FilaPlan {
   articulo: string;
@@ -162,8 +162,8 @@ export default function PlaneacionTablaForm({
           <button formAction={guardarBorrador} className="btn-ghost">
             Guardar borrador
           </button>
-          <button formAction={enviarALogistica} className="btn-primary">
-            Enviar a logística
+          <button formAction={enviarAAprobacion} className="btn-primary">
+            Enviar a aprobación
           </button>
         </div>
       </div>
@@ -402,8 +402,8 @@ export default function PlaneacionTablaForm({
               <button type="button" onClick={() => window.print()} className="btn-ghost">
                 Imprimir / PDF
               </button>
-              <button formAction={enviarALogistica} className="btn-primary">
-                Enviar a logística
+              <button formAction={enviarAAprobacion} className="btn-primary">
+                Enviar a aprobación
               </button>
             </div>
           </div>
