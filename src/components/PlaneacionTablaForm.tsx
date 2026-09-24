@@ -236,17 +236,19 @@ export default function PlaneacionTablaForm({
                     )}
                   </td>
                   <td className="py-1.5 px-3 text-center">
-                    {r.abc ? (
-                      <span
-                        className="inline-block rounded px-1.5 py-0.5 text-[11px] font-bold text-white"
-                        style={{ background: ABC_COLORS[r.abc] ?? "#9ca3af" }}
-                        title="Clasificación ABC-Tendencia (rotación últimos 10 meses)"
-                      >
-                        {r.abc}
-                      </span>
-                    ) : (
-                      <span className="text-gray-300">—</span>
-                    )}
+                    {(() => {
+                      // Sin consumo registrado (sin ABC, o clase E) => E-.
+                      const abcTend = r.abc && r.abc.charAt(0) !== "E" ? r.abc : "E-";
+                      return (
+                        <span
+                          className="inline-block rounded px-1.5 py-0.5 text-[11px] font-bold text-white"
+                          style={{ background: ABC_COLORS[abcTend] ?? "#9ca3af" }}
+                          title="Clasificación ABC-Tendencia (rotación últimos 10 meses)"
+                        >
+                          {abcTend}
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className={`py-1.5 px-3 text-right ${sinRotacion ? "text-red-600 font-semibold" : ""}`}>
                     {num(r.inv_satelite)}
