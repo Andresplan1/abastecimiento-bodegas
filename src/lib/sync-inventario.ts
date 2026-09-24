@@ -484,6 +484,7 @@ export async function sincronizarVentas(): Promise<SyncResult> {
       "DESCRIPCION": "DESCRIPCION",
       "CANTIDAD PEDIDA": "CANTIDAD",
       "GALONES": "GALONES",
+      "UNIDAD DE NEGOCIO": "UNIDAD",
     };
     function detectar(values: any[]): Record<string, number> | null {
       const map: Record<string, number> = {};
@@ -531,9 +532,13 @@ export async function sincronizarVentas(): Promise<SyncResult> {
           descripcion: localCol.DESCRIPCION ? celTexto(values[localCol.DESCRIPCION]).trim() : "",
           zona: localCol.ZONA ? celTexto(values[localCol.ZONA]).trim() : "",
           cantidad: 0,
+          cantidad_retail: 0,
           galones: 0,
         };
-        cur.cantidad += nnum(values[localCol.CANTIDAD]);
+        const cant = nnum(values[localCol.CANTIDAD]);
+        const unidad = localCol.UNIDAD ? celTexto(values[localCol.UNIDAD]).toUpperCase() : "";
+        cur.cantidad += cant;
+        if (unidad.includes("RETAIL")) cur.cantidad_retail += cant;
         cur.galones += localCol.GALONES ? nnum(values[localCol.GALONES]) : 0;
         agg.set(key, cur);
       }

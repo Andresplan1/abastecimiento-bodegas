@@ -14,7 +14,7 @@ function periodoDefault() {
 export default async function PlaneacionPage({
   searchParams,
 }: {
-  searchParams: { bodega?: string; periodo?: string };
+  searchParams: { bodega?: string; periodo?: string; retail?: string };
 }) {
   const supabase = createClient();
 
@@ -26,9 +26,10 @@ export default async function PlaneacionPage({
   const bodegas = (bodegasData ?? []) as Bodega[];
   const bodegaId = Number(searchParams.bodega) || bodegas[0]?.id;
   const periodo = searchParams.periodo || periodoDefault();
+  const soloRetail = searchParams.retail === "1";
 
   const [tabla, asig, abc] = await Promise.all([
-    supabase.rpc("rpc_planeacion_tabla", { p_bodega: bodegaId, p_meses: 12 }),
+    supabase.rpc("rpc_planeacion_tabla", { p_bodega: bodegaId, p_meses: 12, p_solo_retail: soloRetail }),
     supabase
       .from("asignaciones")
       .select("articulo, cantidad_asignada")
@@ -80,11 +81,12 @@ export default async function PlaneacionPage({
             <p className="text-sm text-gray-500">No hay datos para esta bodega.</p>
           ) : (
             <PlaneacionTablaForm
-              key={`${bodegaId}-${periodo}`}
+              key={`${bodegaId}-${periodo}-${soloRetail}`}
               filas={filas}
               periodo={periodo}
               bodegaId={bodegaId}
               bodegaNombre={bodegaSel?.nombre ?? ""}
+              soloRetail={soloRetail}
             />
           )}
         </SectionCard>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { num, nf1, kilos, KG_POR_GALON } from "@/lib/format";
 import { ABC_COLORS } from "@/lib/abc";
 import { guardarBorrador, enviarALogistica } from "@/app/(app)/planeacion/actions";
@@ -49,24 +50,42 @@ function valorInicial(f: FilaPlan): number {
   return Math.min(base, maxEnviar30(f));
 }
 
+// ABC-Tendencia efectiva: sin consumo registrado (o clase E) => "E-".
+function abcDe(f: FilaPlan): string {
+  return f.abc && f.abc.charAt(0) !== "E" ? f.abc : "E-";
+}
+
 export default function PlaneacionTablaForm({
   filas,
   periodo,
   bodegaId,
   bodegaNombre = "",
+  soloRetail = false,
 }: {
   filas: FilaPlan[];
   periodo: string;
   bodegaId: number;
   bodegaNombre?: string;
+  soloRetail?: boolean;
 }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [q, setQ] = useState("");
   const [verResumen, setVerResumen] = useState(false);
+  const [abcLetra, setAbcLetra] = useState("todos");
   const [cant, setCant] = useState<Record<string, number>>(() => {
     const o: Record<string, number> = {};
     filas.forEach((f) => (o[f.articulo] = valorInicial(f)));
     return o;
   });
+
+  function toggleRetail(on: boolean) {
+    const p = new URLSearchParams(searchParams.toString());
+    if (on) p.set("retail", "1");
+    else p.delete("retail");
+    router.push(`${pathname}?${p.toString()}`);
+  }
 
   const [diasPreset, setDiasPreset] = useState("todos");
   const [diasMin, setDiasMin] = useState("");
@@ -88,10 +107,13 @@ export default function PlaneacionTablaForm({
     return true;
   };
 
+  const pasaAbc = (r: FilaPlan) => abcLetra === "todos" || abcDe(r).charAt(0) === abcLetra;
+
   const matches = (r: FilaPlan) =>
     (r.articulo.toLowerCase().includes(q.toLowerCase()) ||
       (r.descripcion ?? "").toLowerCase().includes(q.toLowerCase())) &&
-    pasaDias(r);
+    pasaDias(r) &&
+    pasaAbc(r);
 
   const visibles = filas.filter(matches).length;
 
@@ -190,6 +212,21 @@ export default function PlaneacionTablaForm({
             Limpiar
           </button>
         )}
+        <span className="text-gray-300">|</span>
+        <span className="text-gray-500 font-medium">ABC:</span>
+        <select className="input !py-1 !px-2 !w-auto" value={abcLetra} onChange={(e) => setAbcLetra(e.target.value)}>
+          <option value="todos">Todos</option>
+          <option value="A">A (alta rotación)</option>
+          <option value="B">B</option>
+          <option value="C">C</option>
+          <option value="D">D</option>
+          <option value="E">E (sin rotación)</option>
+        </select>
+        <span className="text-gray-300">|</span>
+        <label className="flex items-center gap-1.5 cursor-pointer select-none">
+          <input type="checkbox" checked={soloRetail} onChange={(e) => toggleRetail(e.target.checked)} />
+          <span className="text-gray-600 font-medium">Solo RETAIL</span>
+        </label>
         <span className="text-gray-400 ml-auto">{visibles} de {filas.length} productos</span>
       </div>
 
@@ -238,7 +275,7 @@ export default function PlaneacionTablaForm({
                   <td className="py-1.5 px-3 text-center">
                     {(() => {
                       // Sin consumo registrado (sin ABC, o clase E) => E-.
-                      const abcTend = r.abc && r.abc.charAt(0) !== "E" ? r.abc : "E-";
+                      const abcTend = abcDe(r);
                       return (
                         <span
                           className="inline-block rounded px-1.5 py-0.5 text-[11px] font-bold text-white"
