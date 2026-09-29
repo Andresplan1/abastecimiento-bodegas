@@ -2,6 +2,7 @@ import { requireProfile } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import type { EstadoAsignacion } from "@/lib/types";
 import { kilos } from "@/lib/format";
+import { Ayuda } from "@/components/ui";
 import PedidoCard, { type Grupo } from "@/components/PedidoCard";
 
 export const dynamic = "force-dynamic";
@@ -86,16 +87,21 @@ export default async function AbastecimientoPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-800">Flujo de abastecimiento</h1>
-        <p className="text-gray-500 text-sm">
-          Planeación arma el pedido → el jefe de bodega aprueba por correo → logística sube el traslado (PDF + TRN) →
-          el aplicativo confirma el despacho y la entrega desde el Sheet → planeación libera el producto.
-        </p>
+        <h1 className="text-3xl font-bold text-gray-800">Seguimiento de pedidos</h1>
+        <p className="text-gray-500 text-lg mt-1">Aquí ves cada pedido y qué le falta para llegar a la bodega.</p>
       </div>
 
+      <Ayuda titulo="¿Cómo funciona esta pantalla?">
+        <p>
+          Cada tarjeta es un pedido para una bodega. El color de la etiqueta te dice en qué paso va. Los botones te
+          muestran <b>qué hacer ahora</b>. Si un pedido no tiene botón, es porque le toca a otra persona (por ejemplo,
+          está esperando que el jefe de bodega apruebe por correo).
+        </p>
+      </Ayuda>
+
       {grupos.length === 0 && (
-        <div className="card p-8 text-center text-gray-500 text-sm">
-          Aún no hay pedidos en el flujo. Planeación debe armar las cantidades y enviarlas a aprobación.
+        <div className="card p-10 text-center text-gray-600 text-lg">
+          Todavía no hay pedidos. Ve a <b>Planeación</b>, arma las cantidades y dale <b>“Enviar a aprobación”</b>.
         </div>
       )}
 

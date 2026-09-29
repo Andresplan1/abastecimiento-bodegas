@@ -1,0 +1,27 @@
+From c9d7fc6128ee0ca34b0fb176df0771f12e242466 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 21 Aug 2026 12:46:45 +0000
+Subject: [PATCH] Fix: order by expresion en rpc_dreales_por_ciudad (columna
+ total no existe)
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+---
+ supabase/migrations/2026-08_cruce.sql | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/supabase/migrations/2026-08_cruce.sql b/supabase/migrations/2026-08_cruce.sql
+index 3aeb26f..2a465e2 100644
+--- a/supabase/migrations/2026-08_cruce.sql
++++ b/supabase/migrations/2026-08_cruce.sql
+@@ -114,7 +114,7 @@ language sql stable as $$
+   where (p_canal is null or p_canal='' or canal=p_canal)
+     and (p_desde is null or periodo>=p_desde) and (p_hasta is null or periodo<=p_hasta)
+     and (p_ciudad is null or ciudad_bodega=p_ciudad or tipo_origen='principal')
+-  group by ciudad_entrega order by total desc;
++  group by ciudad_entrega order by coalesce(sum(num_despachos),0) desc;
+ $$;
+ 
+ -- =============================================================================
+-- 
+2.43.0
+

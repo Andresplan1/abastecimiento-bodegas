@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import type { Bodega } from "@/lib/types";
-import { SectionCard } from "@/components/ui";
+import { SectionCard, Ayuda } from "@/components/ui";
 import PeriodoBodegaSelector from "@/components/PeriodoBodegaSelector";
 import PlaneacionTablaForm, { type FilaPlan } from "@/components/PlaneacionTablaForm";
 
@@ -61,11 +61,22 @@ export default async function PlaneacionPage({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <p className="text-sm text-gray-500 max-w-2xl">
-          Tabla unificada por bodega satélite: inventario propio y en la principal (A11-001), consumo de la
-          zona y cantidad a enviar en unidades y kilos. Solo producto terminado.
-        </p>
+      <div>
+        <h1 className="text-3xl font-bold text-gray-800">Planeación: ¿qué enviar?</h1>
+        <p className="text-gray-500 text-lg mt-1">Arma la lista de productos y cantidades para enviar a una bodega.</p>
+      </div>
+
+      <Ayuda
+        titulo="Cómo armar un envío"
+        pasos={[
+          "Arriba, elige la bodega y el mes.",
+          "En la tabla, revisa la columna “A enviar”: ya trae una cantidad sugerida. Puedes cambiarla si lo necesitas.",
+          "Las filas en rojo tienen inventario pero no se están vendiendo: revisa si de verdad hay que enviar.",
+          "Cuando esté lista, presiona el botón azul “Enviar a aprobación”.",
+        ]}
+      />
+
+      <div className="flex justify-end">
         <PeriodoBodegaSelector bodegas={bodegas} bodegaId={bodegaId} periodo={periodo} basePath="/planeacion" />
       </div>
 

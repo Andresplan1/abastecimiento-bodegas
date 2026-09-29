@@ -1,0 +1,125 @@
+From 86f696a80254a93288d9010832fe33ccb2e585f8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Sep 2026 12:56:01 +0000
+Subject: [PATCH] Planeacion: sugerido = 15 dias de cobertura; sin consumo no
+ sugiere; resaltar sin rotacion
+
+- rpc_planeacion_tabla (migracion 2026-09_sugerido15.sql): el sugerido ahora
+  es lo que falta para cubrir 15 dias de consumo = max(0, ceil(consumo/30*15)
+  - inv_satelite). Con consumo 0 el sugerido queda en 0 (no sugiere enviar).
+  Asi 'Dias c/ envio' queda en ~15.
+- Tabla de Planeacion: filas con inventario en la satelite pero SIN consumo
+  (no rotan) se resaltan en rojo con etiqueta 'inventario sin rotacion'.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012jqhXJ3B2mJkYf5AGjNtB3
+---
+ src/components/PlaneacionTablaForm.tsx     | 20 +++++++--
+ supabase/migrations/2026-09_sugerido15.sql | 49 ++++++++++++++++++++++
+ 2 files changed, 66 insertions(+), 3 deletions(-)
+ create mode 100644 supabase/migrations/2026-09_sugerido15.sql
+
+diff --git a/src/components/PlaneacionTablaForm.tsx b/src/components/PlaneacionTablaForm.tsx
+index de7bbd9..451d145 100644
+--- a/src/components/PlaneacionTablaForm.tsx
++++ b/src/components/PlaneacionTablaForm.tsx
+@@ -181,16 +181,28 @@ export default function PlaneacionTablaForm({
+               const consumo = Number(r.consumo_mes_zona) || 0;
+               const diasHoy = consumo > 0 ? (r.inv_satelite / consumo) * 30 : null;
+               const diasEnvio = consumo > 0 ? ((r.inv_satelite + c) / consumo) * 30 : null;
++              // Inventario en la satélite pero SIN consumo (no rota): resaltar en rojo.
++              const sinRotacion = consumo === 0 && r.inv_satelite > 0;
+               const colorDias = (d: number | null) =>
+                 d === null ? "text-gray-400" : d < 15 ? "text-red-600" : d < 30 ? "text-amber-600" : "text-green-600";
+               return (
+-                <tr key={r.articulo} className={`border-b border-gray-50 hover:bg-gray-50 ${matches(r) ? "" : "hidden"}`}>
++                <tr
++                  key={r.articulo}
++                  className={`border-b border-gray-50 ${sinRotacion ? "bg-red-50" : "hover:bg-gray-50"} ${matches(r) ? "" : "hidden"}`}
++                >
+                   <td className="py-1.5 px-3">
+                     <span className="font-mono text-xs text-gray-500">{r.articulo}</span>
+                     <br />
+                     <span className="text-gray-800">{r.descripcion}</span>
++                    {sinRotacion && (
++                      <span className="ml-2 text-[10px] font-semibold text-red-600 bg-red-100 rounded px-1.5 py-0.5 align-middle">
++                        inventario sin rotación
++                      </span>
++                    )}
++                  </td>
++                  <td className={`py-1.5 px-3 text-right ${sinRotacion ? "text-red-600 font-semibold" : ""}`}>
++                    {num(r.inv_satelite)}
+                   </td>
+-                  <td className="py-1.5 px-3 text-right">{num(r.inv_satelite)}</td>
+                   <td className={`py-1.5 px-3 text-right ${r.inv_principal_disp <= 0 ? "text-red-500" : ""}`}>
+                     {num(r.inv_principal_disp)}
+                   </td>
+@@ -240,7 +252,9 @@ export default function PlaneacionTablaForm({
+       <p className="text-xs text-gray-400 mt-2">
+         Kilos ≈ unidades × galones/unidad × {KG_POR_GALON} kg/galón (densidad promedio, ajustable por SKU).
+         Los campos en <span className="text-amber-600">ámbar</span> superan el inventario disponible en la bodega
+-        principal A11-001. Solo se envían a logística las líneas con cantidad mayor a 0.
++        principal A11-001. La sugerencia busca cubrir <b>15 días</b> de consumo (si no hay consumo, sugiere 0). Las
++        filas en <span className="text-red-600">rojo</span> tienen inventario en la satélite <b>sin consumo</b> (no
++        rota): revísalas. Solo se envían a logística las líneas con cantidad mayor a 0.
+       </p>
+ 
+       {verResumen && (
+diff --git a/supabase/migrations/2026-09_sugerido15.sql b/supabase/migrations/2026-09_sugerido15.sql
+new file mode 100644
+index 0000000..8c397b2
+--- /dev/null
++++ b/supabase/migrations/2026-09_sugerido15.sql
+@@ -0,0 +1,49 @@
++-- =============================================================================
++--  MIGRACIÓN — Sugerido de abastecimiento = llevar la satélite a 15 días.
++--  Redefine rpc_planeacion_tabla: el "sugerido" ahora se calcula para cubrir
++--  15 días de consumo. Si no hay consumo, el sugerido queda en 0.
++--  Ejecuta en el SQL Editor. Idempotente (create or replace).
++-- =============================================================================
++
++create or replace function rpc_planeacion_tabla(p_bodega bigint, p_meses int default 12)
++returns table (articulo text, descripcion text, inv_satelite numeric, inv_principal_disp numeric,
++               consumo_mes_zona numeric, galones_por_unidad numeric, sugerido numeric)
++language sql stable as $$
++  with desde as (select (date_trunc('month', current_date) - make_interval(months => p_meses))::date d),
++  ciudades as (
++    select distinct ciudad_entrega from ventas_mensuales, desde
++    where bodega_id = p_bodega and unidad_negocio = 'RETAIL' and periodo >= desde.d and coalesce(ciudad_entrega,'') <> ''
++  ),
++  zona_dem as (
++    select v.articulo, sum(v.cantidad) / nullif(count(distinct v.periodo),0) as consumo_mes
++    from ventas_mensuales v join ciudades c on c.ciudad_entrega = v.ciudad_entrega cross join desde
++    where v.unidad_negocio = 'RETAIL' and v.periodo >= desde.d
++    group by v.articulo
++  ),
++  inv_sat as (
++    select articulo, sum(cantidad_inventario) as cant from inventario
++    where bodega_id = p_bodega and fecha_snapshot = (select max(fecha_snapshot) from inventario)
++    group by articulo
++  ),
++  base as (
++    select articulo from zona_dem
++    union select articulo from inv_sat
++    union select articulo from proyeccion where bodega_id = p_bodega
++  )
++  select b.articulo, pr.descripcion,
++    coalesce(isat.cant,0)::numeric, coalesce(ip.cantidad_disponible,0)::numeric,
++    coalesce(zd.consumo_mes,0)::numeric, coalesce(pr.galones_por_unidad,0)::numeric,
++    -- Sugerido = lo que falta para cubrir 15 días de consumo.
++    -- Si no hay consumo, (consumo/30*15) = 0 y el resultado queda en 0.
++    greatest(0, ceil((coalesce(zd.consumo_mes,0) / 30.0) * 15) - coalesce(isat.cant,0))::numeric as sugerido
++  from base b
++  left join productos pr on pr.articulo = b.articulo
++  left join inv_sat isat on isat.articulo = b.articulo
++  left join inventario_principal ip on ip.articulo = b.articulo
++  left join zona_dem zd on zd.articulo = b.articulo
++  order by coalesce(zd.consumo_mes,0) desc, b.articulo;
++$$;
++
++-- =============================================================================
++--  FIN
++-- =============================================================================
+-- 
+2.43.0
+

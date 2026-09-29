@@ -2,6 +2,7 @@ import { google } from "googleapis";
 import ExcelJS from "exceljs";
 import { Readable } from "node:stream";
 import { createAdminClient } from "@/lib/supabase/server";
+import { normCiudad } from "@/lib/norm";
 
 // Mapeo del código de bodega del archivo de inventario -> código de bodega del sistema.
 const MAP: Record<string, string> = {
@@ -13,7 +14,7 @@ const MAP: Record<string, string> = {
   "B82-021": "equitel_medellin",
   "BPT-026": "ol_t_cali",
   "BPT-027": "ol_t_bogota",
-  "BPT-011": "equitel_pereira",
+  // "BPT-011": "equitel_pereira",  // bodega eliminada (ya no existe)
 };
 const SHEET = "Rotación Inventarios x Bodega";
 
@@ -411,7 +412,6 @@ const CODIGOS_EXTERNOS = new Set([
   "equitel_barranquilla",
   "equitel_cali",
   "equitel_medellin",
-  "equitel_pereira",
   "ol_t_cali",
   "ol_t_bogota",
 ]);
@@ -485,6 +485,21 @@ export async function sincronizarVentas(): Promise<SyncResult> {
       "CANTIDAD PEDIDA": "CANTIDAD",
       "GALONES": "GALONES",
       "UNIDAD DE NEGOCIO": "UNIDAD",
+      // Cliente (varios nombres posibles del encabezado del reporte).
+      "CLIENTE": "CLIENTE",
+      "NOMBRE CLIENTE": "CLIENTE",
+      "NOMBRE DEL CLIENTE": "CLIENTE",
+      "RAZON SOCIAL": "CLIENTE",
+      "CLIENTE FACTURA": "CLIENTE",
+      // Ciudad de entrega (para el consumo por ciudad de las bodegas de despacho).
+      "CIUDAD ENTREGA": "CIUDAD",
+      "CIUDAD DE ENTREGA": "CIUDAD",
+      "CIUDAD DESTINO": "CIUDAD",
+      "CIUDAD DE DESTINO": "CIUDAD",
+      "CIUDAD": "CIUDAD",
+      "MUNICIPIO": "CIUDAD",
+      "MUNICIPIO ENTREGA": "CIUDAD",
+      "DESTINO": "CIUDAD",
     };
     function detectar(values: any[]): Record<string, number> | null {
       const map: Record<string, number> = {};
@@ -498,6 +513,8 @@ export async function sincronizarVentas(): Promise<SyncResult> {
     }
 
     const agg = new Map<string, any>();
+    const aggCli = new Map<string, any>(); // por periodo|codigo|articulo|cliente
+    const aggCiudad = new Map<string, any>(); // por periodo|ciudad_norm|articulo (consumo por ciudad de entrega)
     let col: Record<string, number> | null = null;
 
     const reader = new (ExcelJS as any).stream.xlsx.WorkbookReader(Readable.from(buf), {
@@ -519,11 +536,34 @@ export async function sincronizarVentas(): Promise<SyncResult> {
         }
         const periodo = periodoDe(values[localCol.FECHA]);
         if (!periodo) continue;
+        const articulo = celTexto(values[localCol.ARTICULO]).trim();
+        if (!articulo) continue;
+
+        // Consumo por CIUDAD DE ENTREGA: se acumula para TODAS las ventas con
+        // ciudad (sin importar la bodega), porque una bodega de despacho se
+        // abastece según lo que se entrega en las ciudades que tiene asignadas.
+        if (localCol.CIUDAD) {
+          const ciudad = celTexto(values[localCol.CIUDAD]).trim();
+          const ciudad_norm = normCiudad(ciudad);
+          if (ciudad_norm) {
+            const cantC = nnum(values[localCol.CANTIDAD]);
+            const galC = localCol.GALONES ? nnum(values[localCol.GALONES]) : 0;
+            const unidadC = localCol.UNIDAD ? celTexto(values[localCol.UNIDAD]).toUpperCase() : "";
+            const kc = `${periodo}|${ciudad_norm}|${articulo}`;
+            const cc = aggCiudad.get(kc) ?? {
+              periodo, ciudad, ciudad_norm, articulo,
+              cantidad: 0, cantidad_retail: 0, galones: 0,
+            };
+            cc.cantidad += cantC;
+            if (unidadC.includes("RETAIL")) cc.cantidad_retail += cantC;
+            cc.galones += galC;
+            aggCiudad.set(kc, cc);
+          }
+        }
+
         const bod = celTexto(values[localCol.BODEGA]).trim();
         const codigo = MAP[bod];
         if (!codigo || !CODIGOS_EXTERNOS.has(codigo)) continue;
-        const articulo = celTexto(values[localCol.ARTICULO]).trim();
-        if (!articulo) continue;
         const key = `${periodo}|${codigo}|${articulo}`;
         const cur = agg.get(key) ?? {
           periodo,
@@ -536,11 +576,20 @@ export async function sincronizarVentas(): Promise<SyncResult> {
           galones: 0,
         };
         const cant = nnum(values[localCol.CANTIDAD]);
+        const gal = localCol.GALONES ? nnum(values[localCol.GALONES]) : 0;
         const unidad = localCol.UNIDAD ? celTexto(values[localCol.UNIDAD]).toUpperCase() : "";
         cur.cantidad += cant;
         if (unidad.includes("RETAIL")) cur.cantidad_retail += cant;
-        cur.galones += localCol.GALONES ? nnum(values[localCol.GALONES]) : 0;
+        cur.galones += gal;
         agg.set(key, cur);
+
+        // Detalle por cliente (para ver el movimiento del producto por cliente).
+        const cliente = (localCol.CLIENTE ? celTexto(values[localCol.CLIENTE]).trim() : "") || "(sin cliente)";
+        const keyc = `${key}|${cliente}`;
+        const curc = aggCli.get(keyc) ?? { periodo, codigo, articulo, cliente, cantidad: 0, galones: 0 };
+        curc.cantidad += cant;
+        curc.galones += gal;
+        aggCli.set(keyc, curc);
       }
       if (localCol) {
         col = localCol;
@@ -559,6 +608,27 @@ export async function sincronizarVentas(): Promise<SyncResult> {
     for (let i = 0; i < filas.length; i += 1000) {
       const { error } = await admin.from("ventas_detalle").insert(filas.slice(i, i + 1000));
       if (error) throw new Error(`ventas_detalle: ${error.message}`);
+    }
+
+    // Detalle por cliente (mismo criterio de reemplazo por periodo).
+    const filasCli = Array.from(aggCli.values());
+    if (periodos.length > 0) {
+      await admin.from("ventas_detalle_cliente").delete().in("periodo", periodos);
+    }
+    for (let i = 0; i < filasCli.length; i += 1000) {
+      const { error } = await admin.from("ventas_detalle_cliente").insert(filasCli.slice(i, i + 1000));
+      if (error) throw new Error(`ventas_detalle_cliente: ${error.message}`);
+    }
+
+    // Ventas por ciudad de entrega (consumo por ciudad de las bodegas de despacho).
+    const filasCiudad = Array.from(aggCiudad.values());
+    const periodosCiudad = Array.from(new Set(filasCiudad.map((f) => f.periodo)));
+    if (periodosCiudad.length > 0) {
+      await admin.from("ventas_ciudad").delete().in("periodo", periodosCiudad);
+    }
+    for (let i = 0; i < filasCiudad.length; i += 1000) {
+      const { error } = await admin.from("ventas_ciudad").insert(filasCiudad.slice(i, i + 1000));
+      if (error) throw new Error(`ventas_ciudad: ${error.message}`);
     }
     await admin.from("sync_log").insert({
       fuente: "drive-ventas",

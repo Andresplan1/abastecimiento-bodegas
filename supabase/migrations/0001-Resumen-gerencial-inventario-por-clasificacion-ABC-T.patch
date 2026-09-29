@@ -1,0 +1,258 @@
+From b604625738d74167eb7192cdf495dd0ab7da48e4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 21 Aug 2026 17:03:27 +0000
+Subject: [PATCH] Resumen gerencial: inventario por clasificacion ABC-Tendencia
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Nueva sección en el Resumen: barras apiladas del valor de inventario de
+  cada bodega externa segmentado por ABC-Tendencia (verde A = alta rotación,
+  rojo E = sin rotación; signo = tendencia de la demanda), más tabla con
+  SKUs, valor y % por clase. Respeta el filtro de bodega.
+- RPC rpc_inventario_abc (en 2026-08_eoq.sql): clasifica cada SKU por bodega
+  con la misma lógica del EOQ (últimos 10 meses) y cruza con el último
+  snapshot de inventario. Los SKUs en stock sin ventas recientes caen en E+.
+- Componente BarrasApiladasABC + paleta ABC_COLORS.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+---
+ src/app/(app)/dashboard/page.tsx    | 74 ++++++++++++++++++++++++++++-
+ src/components/charts.tsx           | 44 ++++++++++++++++-
+ supabase/migrations/2026-08_eoq.sql | 50 +++++++++++++++++++
+ 3 files changed, 165 insertions(+), 3 deletions(-)
+
+diff --git a/src/app/(app)/dashboard/page.tsx b/src/app/(app)/dashboard/page.tsx
+index 70385f2..fbe0523 100644
+--- a/src/app/(app)/dashboard/page.tsx
++++ b/src/app/(app)/dashboard/page.tsx
+@@ -1,6 +1,6 @@
+ import { createClient } from "@/lib/supabase/server";
+ import { Kpi, SectionCard } from "@/components/ui";
+-import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc } from "@/components/charts";
++import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc, BarrasApiladasABC, ABC_COLORS } from "@/components/charts";
+ import DashFiltros from "@/components/DashFiltros";
+ import SyncInventarioBtn from "@/components/SyncInventarioBtn";
+ import type { Bodega } from "@/lib/types";
+@@ -45,13 +45,14 @@ export default async function ResumenPage({
+   const anioActual = new Date().getFullYear();
+   const anios = [anioActual, anioActual - 1];
+ 
+-  const [split, mensual, porOrigen, canales, valorInv, motivos] = await Promise.all([
++  const [split, mensual, porOrigen, canales, valorInv, motivos, invAbc] = await Promise.all([
+     supabase.rpc("rpc_dreales_split", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
+     supabase.rpc("rpc_dreales_mensual", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
+     supabase.rpc("rpc_dreales_por_origen", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
+     supabase.rpc("rpc_dreales_canales", {}),
+     supabase.rpc("rpc_valor_inventario_externas", {}),
+     supabase.rpc("rpc_motivos_resumen", { p_bodega: bodegaId, p_desde: desde, p_hasta: hasta }),
++    supabase.rpc("rpc_inventario_abc", { p_bodega: bodegaId }),
+   ]);
+ 
+   if (split.error) {
+@@ -105,6 +106,24 @@ export default async function ResumenPage({
+     return { periodo: r.periodo, pct: t > 0 ? Math.round((e / t) * 1000) / 10 : 0 };
+   });
+ 
++  // Inventario por clasificación ABC-Tendencia (por bodega externa).
++  const ABC_ORDEN = ["A+", "A-", "B+", "B-", "C+", "C-", "D+", "D-", "E+", "E-"];
++  const abcRows = (invAbc.data ?? []) as any[];
++  const abcKeysPresentes = ABC_ORDEN.filter((k) => abcRows.some((r) => r.abc_tend === k && Number(r.valor) > 0));
++  const abcPorBodega = new Map<string, any>();
++  for (const r of abcRows) {
++    if (!abcPorBodega.has(r.bodega)) abcPorBodega.set(r.bodega, { bodega: r.bodega });
++    abcPorBodega.get(r.bodega)[r.abc_tend] = (abcPorBodega.get(r.bodega)[r.abc_tend] ?? 0) + Number(r.valor);
++  }
++  const abcChart = Array.from(abcPorBodega.values());
++  // Totales por categoría (para la tabla).
++  const abcTotales = ABC_ORDEN.map((k) => ({
++    abc: k,
++    valor: abcRows.filter((r) => r.abc_tend === k).reduce((a, r) => a + Number(r.valor), 0),
++    skus: abcRows.filter((r) => r.abc_tend === k).reduce((a, r) => a + Number(r.skus), 0),
++  })).filter((t) => t.valor > 0 || t.skus > 0);
++  const abcValorTotal = abcTotales.reduce((a, t) => a + t.valor, 0);
++
+   const periodoTxt = anio ? (mes ? `${anio}-${String(mes).padStart(2, "0")}` : `${anio}`) : "todo el histórico";
+ 
+   return (
+@@ -240,6 +259,57 @@ export default async function ResumenPage({
+           </table>
+         </div>
+       </SectionCard>
++
++      {/* Inventario por clasificación ABC-Tendencia */}
++      <SectionCard
++        titulo="Inventario por clasificación ABC-Tendencia"
++        desc="Cómo está distribuido el valor del inventario de cada bodega externa según su clasificación ABC-Tendencia (rotación de los últimos 10 meses). Verde = alta rotación (A); rojo = sin rotación (E). El signo indica la tendencia de la demanda (+ estable/creciente, − decreciente)."
++      >
++        {abcChart.length === 0 ? (
++          <p className="text-sm text-gray-500">
++            Aún no hay datos. Ejecuta <code>2026-08_eoq.sql</code>, carga las ventas y sincroniza el inventario.
++          </p>
++        ) : (
++          <div className="grid lg:grid-cols-3 gap-6">
++            <div className="lg:col-span-2">
++              <BarrasApiladasABC data={abcChart} keys={abcKeysPresentes} formato="money" />
++            </div>
++            <div className="overflow-auto">
++              <table className="w-full text-sm">
++                <thead className="text-left text-gray-500 border-b">
++                  <tr>
++                    <th className="py-2">Clase</th>
++                    <th className="py-2 text-right">SKUs</th>
++                    <th className="py-2 text-right">Valor</th>
++                    <th className="py-2 text-right">%</th>
++                  </tr>
++                </thead>
++                <tbody>
++                  {abcTotales.map((t) => (
++                    <tr key={t.abc} className="border-b border-gray-50">
++                      <td className="py-1.5">
++                        <span className="inline-flex items-center gap-2">
++                          <span className="h-3 w-3 rounded-sm inline-block" style={{ background: ABC_COLORS[t.abc] ?? "#9ca3af" }} />
++                          <span className="font-medium">{t.abc}</span>
++                        </span>
++                      </td>
++                      <td className="py-1.5 text-right">{num(t.skus)}</td>
++                      <td className="py-1.5 text-right">{money(t.valor)}</td>
++                      <td className="py-1.5 text-right">{pct(abcValorTotal > 0 ? (t.valor / abcValorTotal) * 100 : 0)}</td>
++                    </tr>
++                  ))}
++                  <tr className="font-semibold">
++                    <td className="py-1.5">Total</td>
++                    <td className="py-1.5 text-right">{num(abcTotales.reduce((a, t) => a + t.skus, 0))}</td>
++                    <td className="py-1.5 text-right">{money(abcValorTotal)}</td>
++                    <td className="py-1.5 text-right">100%</td>
++                  </tr>
++                </tbody>
++              </table>
++            </div>
++          </div>
++        )}
++      </SectionCard>
+     </div>
+   );
+ }
+diff --git a/src/components/charts.tsx b/src/components/charts.tsx
+index 9c6bc34..fdc094c 100644
+--- a/src/components/charts.tsx
++++ b/src/components/charts.tsx
+@@ -16,7 +16,7 @@ import {
+   Legend,
+   LabelList,
+ } from "recharts";
+-import { mesCorto, num } from "@/lib/format";
++import { mesCorto, num, money } from "@/lib/format";
+ 
+ const MORADO = "#3B2860";
+ const ROJO = "#D40024";
+@@ -233,3 +233,45 @@ export function BarrasDespachosMes({
+     </ResponsiveContainer>
+   );
+ }
++
++// Colores por clasificación ABC-Tendencia (verde = alta rotación … rojo = sin rotación).
++export const ABC_COLORS: Record<string, string> = {
++  "A+": "#15803d",
++  "A-": "#22c55e",
++  "B+": "#4d7c0f",
++  "B-": "#84cc16",
++  "C+": "#a16207",
++  "C-": "#eab308",
++  "D+": "#c2410c",
++  "D-": "#f97316",
++  "E+": "#7f1d1d",
++  "E-": "#ef4444",
++};
++
++// Barras horizontales apiladas: inventario por bodega, segmentado por ABC-Tendencia.
++export function BarrasApiladasABC({
++  data,
++  keys,
++  formato = "money",
++}: {
++  data: any[];
++  keys: string[];
++  formato?: "money" | "num";
++}) {
++  const fmt = (v: number) => (formato === "money" ? money(v) : num(v));
++  const alto = Math.max(220, data.length * 64 + 60);
++  return (
++    <ResponsiveContainer width="100%" height={alto}>
++      <BarChart layout="vertical" data={data} margin={{ top: 8, right: 20, left: 8, bottom: 0 }}>
++        <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" />
++        <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={fmt} />
++        <YAxis type="category" dataKey="bodega" tick={{ fontSize: 11 }} width={130} />
++        <Tooltip formatter={(v: number, n: any) => [fmt(v), n]} />
++        <Legend wrapperStyle={{ fontSize: 11 }} />
++        {keys.map((k) => (
++          <Bar key={k} dataKey={k} stackId="a" fill={ABC_COLORS[k] ?? "#9ca3af"} />
++        ))}
++      </BarChart>
++    </ResponsiveContainer>
++  );
++}
+diff --git a/supabase/migrations/2026-08_eoq.sql b/supabase/migrations/2026-08_eoq.sql
+index 88dc8f5..7aadf4f 100644
+--- a/supabase/migrations/2026-08_eoq.sql
++++ b/supabase/migrations/2026-08_eoq.sql
+@@ -25,6 +25,56 @@ drop policy if exists p_vd_write on ventas_detalle;
+ create policy p_vd_write on ventas_detalle for all
+   using (auth_rol() in ('planeacion','logistica','admin')) with check (auth_rol() in ('planeacion','logistica','admin'));
+ 
++-- Inventario actual por bodega externa, segmentado por clasificación
++-- ABC-Tendencia (misma lógica del modelo EOQ, sobre los últimos 10 meses).
++create or replace function rpc_inventario_abc(p_bodega int default null)
++returns table (bodega_id int, bodega text, abc_tend text, skus bigint, cantidad numeric, valor numeric)
++language sql stable as $$
++  with meses as (
++    select distinct periodo from ventas_detalle order by periodo desc limit 10
++  ),
++  mlist as (
++    select periodo, row_number() over (order by periodo asc) as rn from meses
++  ),
++  mx as (select coalesce(max(rn), 0)::int as maxrn from mlist),
++  v as (
++    select vd.codigo, vd.articulo, m.rn, vd.cantidad
++    from ventas_detalle vd join mlist m on m.periodo = vd.periodo
++  ),
++  agg as (
++    select codigo, articulo,
++      count(*) filter (where cantidad > 0) as cnt_win,
++      count(*) filter (where cantidad > 0 and rn >= (select maxrn from mx) - 5) as cnt_last6,
++      coalesce(sum(cantidad) filter (where rn <= 3), 0) as sum_first3,
++      coalesce(sum(cantidad) filter (where rn > 3), 0) as sum_rest
++    from v group by codigo, articulo
++  ),
++  clasif as (
++    select codigo, articulo,
++      (case
++        when cnt_last6 >= 5 then 'A'
++        when cnt_win  >= 10 then 'A'
++        when cnt_win  >= 7 then 'B'
++        when cnt_win  >= 4 then 'C'
++        when cnt_win  >= 1 then 'D'
++        else 'E' end)
++      || (case when sum_first3 > sum_rest then '-' else '+' end) as abc_tend
++    from agg
++  )
++  select b.id, b.nombre,
++    coalesce(cl.abc_tend, 'E+') as abc_tend,
++    count(*)::bigint as skus,
++    coalesce(sum(i.cantidad_inventario), 0)::numeric as cantidad,
++    coalesce(sum(i.costo_total), 0)::numeric as valor
++  from inventario i
++  join bodegas b on b.id = i.bodega_id and b.es_externa = true
++  left join clasif cl on cl.codigo = b.codigo and cl.articulo = i.articulo
++  where i.fecha_snapshot = (select max(fecha_snapshot) from inventario)
++    and (p_bodega is null or b.id = p_bodega)
++  group by b.id, b.nombre, coalesce(cl.abc_tend, 'E+')
++  order by b.nombre, coalesce(cl.abc_tend, 'E+');
++$$;
++
+ -- =============================================================================
+ --  FIN
+ -- =============================================================================
+-- 
+2.43.0
+

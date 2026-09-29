@@ -1,0 +1,202 @@
+From 2c1223cf0e132674714829dbc83401504e76c363 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Sep 2026 14:25:10 +0000
+Subject: [PATCH] Planeacion: topar sugerencia a 30 dias + columna
+ ABC-Tendencia por producto
+
+- sugerir(): la cantidad sugerida ya no puede exceder 30 dias de cobertura
+  (min entre meta de 15 dias y tope de 30 dias); sin consumo sigue en 0.
+- Nueva columna ABC (A+, A-, B+, C-, E+...) con badge de color, alimentada por
+  rpc_abc_articulos(p_bodega) (migracion 2026-09_abc_articulos.sql), misma
+  logica de rotacion de ultimos 10 meses del tablero. Degrada a '-' si la
+  migracion aun no se corre.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012jqhXJ3B2mJkYf5AGjNtB3
+---
+ src/app/(app)/planeacion/page.tsx             |  7 ++-
+ src/components/PlaneacionTablaForm.tsx        | 35 +++++++++++---
+ supabase/migrations/2026-09_abc_articulos.sql | 46 +++++++++++++++++++
+ 3 files changed, 81 insertions(+), 7 deletions(-)
+ create mode 100644 supabase/migrations/2026-09_abc_articulos.sql
+
+diff --git a/src/app/(app)/planeacion/page.tsx b/src/app/(app)/planeacion/page.tsx
+index 57930d5..41af77f 100644
+--- a/src/app/(app)/planeacion/page.tsx
++++ b/src/app/(app)/planeacion/page.tsx
+@@ -27,7 +27,7 @@ export default async function PlaneacionPage({
+   const bodegaId = Number(searchParams.bodega) || bodegas[0]?.id;
+   const periodo = searchParams.periodo || periodoDefault();
+ 
+-  const [tabla, asig] = await Promise.all([
++  const [tabla, asig, abc] = await Promise.all([
+     supabase.rpc("rpc_planeacion_tabla", { p_bodega: bodegaId, p_meses: 12 }),
+     supabase
+       .from("asignaciones")
+@@ -35,11 +35,15 @@ export default async function PlaneacionPage({
+       .eq("bodega_id", bodegaId)
+       .eq("periodo", periodo)
+       .eq("tipo", "abastecer"),
++    supabase.rpc("rpc_abc_articulos", { p_bodega: bodegaId }),
+   ]);
+ 
+   const asignadaPorArt = new Map<string, number>();
+   (asig.data ?? []).forEach((a: any) => asignadaPorArt.set(a.articulo, Number(a.cantidad_asignada)));
+ 
++  const abcPorArt = new Map<string, string>();
++  (abc.data ?? []).forEach((a: any) => abcPorArt.set(a.articulo, a.abc_tend));
++
+   const filas: FilaPlan[] = (tabla.data ?? []).map((r: any) => ({
+     articulo: r.articulo,
+     descripcion: r.descripcion,
+@@ -49,6 +53,7 @@ export default async function PlaneacionPage({
+     galones_por_unidad: Number(r.galones_por_unidad),
+     sugerido: Number(r.sugerido),
+     asignada_actual: asignadaPorArt.has(r.articulo) ? asignadaPorArt.get(r.articulo)! : null,
++    abc: abcPorArt.get(r.articulo) ?? null,
+   }));
+ 
+   const bodegaSel = bodegas.find((b) => b.id === bodegaId);
+diff --git a/src/components/PlaneacionTablaForm.tsx b/src/components/PlaneacionTablaForm.tsx
+index 8d2a1f4..25eda1b 100644
+--- a/src/components/PlaneacionTablaForm.tsx
++++ b/src/components/PlaneacionTablaForm.tsx
+@@ -2,6 +2,7 @@
+ 
+ import { useMemo, useState } from "react";
+ import { num, nf1, kilos, KG_POR_GALON } from "@/lib/format";
++import { ABC_COLORS } from "@/lib/abc";
+ import { guardarBorrador, enviarALogistica } from "@/app/(app)/planeacion/actions";
+ 
+ export interface FilaPlan {
+@@ -13,18 +14,23 @@ export interface FilaPlan {
+   galones_por_unidad: number;
+   sugerido: number;
+   asignada_actual: number | null;
++  abc?: string | null;
+ }
+ 
+-// Días objetivo de cobertura para la sugerencia.
++// Días objetivo de cobertura para la sugerencia y tope máximo.
+ const DIAS_OBJETIVO = 15;
++const DIAS_TOPE = 30;
+ 
+-// Cantidad sugerida = lo que falta para cubrir DIAS_OBJETIVO días de consumo.
+-// Si no hay consumo, no sugiere (0).
++// Cantidad sugerida = lo que falta para cubrir ~DIAS_OBJETIVO días de consumo,
++// SIN pasar de DIAS_TOPE (30) días de cobertura total. Sin consumo, no sugiere.
+ function sugerir(f: FilaPlan): number {
+   const consumo = Number(f.consumo_mes_zona) || 0;
+   if (consumo <= 0) return 0;
+-  const objetivo = Math.ceil((consumo / 30) * DIAS_OBJETIVO);
+-  return Math.max(0, objetivo - (Number(f.inv_satelite) || 0));
++  const inv = Number(f.inv_satelite) || 0;
++  const cd = consumo / 30; // consumo diario
++  // meta: cubrir 15 días (redondeo hacia arriba) pero sin exceder 30 días.
++  const meta = Math.min(Math.ceil(cd * DIAS_OBJETIVO), Math.floor(cd * DIAS_TOPE));
++  return Math.max(0, meta - inv);
+ }
+ 
+ export default function PlaneacionTablaForm({
+@@ -176,6 +182,7 @@ export default function PlaneacionTablaForm({
+           <thead className="text-left text-gray-500 border-b sticky top-0 bg-gray-50 z-10">
+             <tr>
+               <th className="py-2 px-3">Producto</th>
++              <th className="py-2 px-3 text-center">ABC</th>
+               <th className="py-2 px-3 text-right">Inv. satélite</th>
+               <th className="py-2 px-3 text-right">Inv. propio A11-001<br /><span className="font-normal text-[10px]">(disponible)</span></th>
+               <th className="py-2 px-3 text-right">Consumo prom/mes<br /><span className="font-normal text-[10px]">(zona)</span></th>
+@@ -212,6 +219,19 @@ export default function PlaneacionTablaForm({
+                       </span>
+                     )}
+                   </td>
++                  <td className="py-1.5 px-3 text-center">
++                    {r.abc ? (
++                      <span
++                        className="inline-block rounded px-1.5 py-0.5 text-[11px] font-bold text-white"
++                        style={{ background: ABC_COLORS[r.abc] ?? "#9ca3af" }}
++                        title="Clasificación ABC-Tendencia (rotación últimos 10 meses)"
++                      >
++                        {r.abc}
++                      </span>
++                    ) : (
++                      <span className="text-gray-300">—</span>
++                    )}
++                  </td>
+                   <td className={`py-1.5 px-3 text-right ${sinRotacion ? "text-red-600 font-semibold" : ""}`}>
+                     {num(r.inv_satelite)}
+                   </td>
+@@ -255,6 +275,7 @@ export default function PlaneacionTablaForm({
+               <td></td>
+               <td></td>
+               <td></td>
++              <td></td>
+               <td className="py-2 px-3 text-right">{num(totalUnid)}</td>
+               <td className="py-2 px-3 text-right text-brand">{nf1.format(totalKilos)} kg</td>
+             </tr>
+@@ -264,7 +285,9 @@ export default function PlaneacionTablaForm({
+       <p className="text-xs text-gray-400 mt-2">
+         Kilos ≈ unidades × galones/unidad × {KG_POR_GALON} kg/galón (densidad promedio, ajustable por SKU).
+         Los campos en <span className="text-amber-600">ámbar</span> superan el inventario disponible en la bodega
+-        principal A11-001. La sugerencia busca cubrir <b>15 días</b> de consumo (si no hay consumo, sugiere 0). Las
++        principal A11-001. La sugerencia busca cubrir <b>15 días</b> de consumo, <b>sin pasar de 30 días</b> de
++        cobertura (si no hay consumo, sugiere 0). La columna <b>ABC</b> es la clasificación ABC-Tendencia (rotación de
++        los últimos 10 meses; A = alta rotación … E = sin rotación, con signo de tendencia + / −). Las
+         filas en <span className="text-red-600">rojo</span> tienen inventario en la satélite <b>sin consumo</b> (no
+         rota): revísalas. Solo se envían a logística las líneas con cantidad mayor a 0.
+       </p>
+diff --git a/supabase/migrations/2026-09_abc_articulos.sql b/supabase/migrations/2026-09_abc_articulos.sql
+new file mode 100644
+index 0000000..4ee7c5d
+--- /dev/null
++++ b/supabase/migrations/2026-09_abc_articulos.sql
+@@ -0,0 +1,46 @@
++-- =============================================================================
++--  MIGRACIÓN — ABC-Tendencia por producto y bodega (para la tabla de Planeación).
++--  Misma lógica del tablero (rpc_inventario_abc) pero devuelta por artículo.
++--  Ejecuta en el SQL Editor. Idempotente (create or replace).
++-- =============================================================================
++
++create or replace function rpc_abc_articulos(p_bodega bigint)
++returns table (articulo text, abc_tend text)
++language sql stable as $$
++  with meses as (
++    select distinct periodo from ventas_detalle order by periodo desc limit 10
++  ),
++  mlist as (
++    select periodo, row_number() over (order by periodo asc) as rn from meses
++  ),
++  mx as (select coalesce(max(rn), 0)::int as maxrn from mlist),
++  cod as (select codigo from bodegas where id = p_bodega),
++  v as (
++    select vd.articulo, m.rn, vd.cantidad
++    from ventas_detalle vd
++    join mlist m on m.periodo = vd.periodo
++    where vd.codigo = (select codigo from cod)
++  ),
++  agg as (
++    select articulo,
++      count(*) filter (where cantidad > 0) as cnt_win,
++      count(*) filter (where cantidad > 0 and rn >= (select maxrn from mx) - 5) as cnt_last6,
++      coalesce(sum(cantidad) filter (where rn <= 3), 0) as sum_first3,
++      coalesce(sum(cantidad) filter (where rn > 3), 0) as sum_rest
++    from v group by articulo
++  )
++  select articulo,
++    (case
++      when cnt_last6 >= 5 then 'A'
++      when cnt_win  >= 10 then 'A'
++      when cnt_win  >= 7 then 'B'
++      when cnt_win  >= 4 then 'C'
++      when cnt_win  >= 1 then 'D'
++      else 'E' end)
++    || (case when sum_first3 > sum_rest then '-' else '+' end) as abc_tend
++  from agg;
++$$;
++
++-- =============================================================================
++--  FIN
++-- =============================================================================
+-- 
+2.43.0
+

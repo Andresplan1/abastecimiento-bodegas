@@ -1,0 +1,81 @@
+From d3e1d28c84ed9547812e8cb6d2e6b02e76030ecf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Sep 2026 21:39:39 +0000
+Subject: [PATCH] Inventario: mostrar sync correcto (fuente drive) + nombre de
+ archivo, aceptar .xlsm
+
+- La pagina de Inventario mostraba la ultima sync de CUALQUIER fuente; ahora
+  filtra fuente='drive' (inventario) y muestra el NOMBRE del archivo tomado,
+  para verificar cual archivo/fecha se sincronizo.
+- El sync de inventario ahora acepta tambien archivos .xlsm (macro), asi toma
+  el mas reciente aunque ese dia se haya guardado como .xlsm.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012jqhXJ3B2mJkYf5AGjNtB3
+---
+ .env.example                      | 2 +-
+ src/app/(app)/inventario/page.tsx | 5 +++--
+ src/lib/sync-inventario.ts        | 5 ++++-
+ 3 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/.env.example b/.env.example
+index 2d3c539..a9c8aba 100644
+--- a/.env.example
++++ b/.env.example
+@@ -30,7 +30,7 @@ GOOGLE_SERVICE_ACCOUNT_EMAIL=inventario-bot@tu-proyecto.iam.gserviceaccount.com
+ # La clave privada del JSON. Debe ir entre comillas y con los saltos de línea como \n.
+ GOOGLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY-----\n"
+ # ID de la carpeta de Drive con los inventarios diarios (lo que va después de /folders/).
+-DRIVE_FOLDER_ID=10HebsijSa4L0TfLjhqPGhf7uZ0WJvcsT
++DRIVE_FOLDER_ID=1AOmDqEYfUMNolCTrA4Gfc1bB_UW8DQ_M
+ # ID de la hoja de Google con los despachos (lo que va después de /d/ y antes de /edit).
+ DRIVE_DESPACHOS_FILE_ID=1JQGIUHNIiI1jKIeN3PGsVNEgkFjdcI7efGwefTOnByQ
+ # (Opcional) Hoja histórica de despachos con los años anteriores. Se combina con la actual.
+diff --git a/src/app/(app)/inventario/page.tsx b/src/app/(app)/inventario/page.tsx
+index fcf1b5b..e036b86 100644
+--- a/src/app/(app)/inventario/page.tsx
++++ b/src/app/(app)/inventario/page.tsx
+@@ -46,6 +46,7 @@ export default async function InventarioPage({
+   const { data: syncData } = await supabase
+     .from("sync_log")
+     .select("archivo, fecha_snapshot, exito, error, created_at")
++    .eq("fuente", "drive")
+     .order("created_at", { ascending: false })
+     .limit(1);
+   const ultSync = syncData?.[0] as any;
+@@ -59,11 +60,11 @@ export default async function InventarioPage({
+             Solo consulta. Inventario al {fecha}.
+             {ultSync?.exito && (
+               <span className="text-green-600">
+-                {" "}· sincronizado desde Drive ({new Date(ultSync.created_at).toLocaleString("es-CO")})
++                {" "}· sincronizado desde <b>{ultSync.archivo}</b> ({new Date(ultSync.created_at).toLocaleString("es-CO")})
+               </span>
+             )}
+             {ultSync && !ultSync.exito && (
+-              <span className="text-red-600"> · última sincronización falló: {ultSync.error}</span>
++              <span className="text-red-600"> · última sincronización de inventario falló: {ultSync.error}</span>
+             )}
+           </p>
+           {profile.rol === "admin" && (
+diff --git a/src/lib/sync-inventario.ts b/src/lib/sync-inventario.ts
+index ad6a048..986739f 100644
+--- a/src/lib/sync-inventario.ts
++++ b/src/lib/sync-inventario.ts
+@@ -64,10 +64,13 @@ async function descargarArchivoReciente(): Promise<{ nombre: string; buf: Buffer
+   });
+   const files = (list.data.files ?? []).filter((f) => {
+     const m = f.mimeType || "";
++    const n = (f.name || "").toLowerCase();
+     return (
+       m === "application/vnd.google-apps.spreadsheet" ||
+       m === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+-      (f.name || "").toLowerCase().endsWith(".xlsx")
++      m === "application/vnd.ms-excel.sheet.macroEnabled.12" ||
++      n.endsWith(".xlsx") ||
++      n.endsWith(".xlsm")
+     );
+   });
+   if (files.length === 0) throw new Error("No se encontró ningún archivo de inventario en la carpeta de Drive");
+-- 
+2.43.0
+

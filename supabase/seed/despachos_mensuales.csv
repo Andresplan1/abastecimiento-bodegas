@@ -215,7 +215,6 @@ periodo,bodega_codigo,unidad_negocio,num_despachos
 2025-02-01,equitel_barranquilla,DISTRIBUCION,1
 2025-02-01,equitel_medellin,DISTRIBUCION,1
 2025-02-01,planta_ibague,OTROS NO OPERACIONALES,1
-2025-02-01,equitel_pereira,INDUSTRIA,1
 2025-03-01,planta_ibague,INDUSTRIA,79
 2025-03-01,planta_ibague,DISTRIBUCION,68
 2025-03-01,equitel_barranquilla,INDUSTRIA,6
@@ -241,7 +240,6 @@ periodo,bodega_codigo,unidad_negocio,num_despachos
 2025-04-01,equitel_bogota,DISTRIBUCION,2
 2025-04-01,equitel_bogota,RETAIL,3
 2025-04-01,equitel_medellin,INDUSTRIA,1
-2025-04-01,equitel_pereira,INDUSTRIA,1
 2025-04-01,planta_ibague,VALVOLINE RETAIL,1
 2025-05-01,equitel_bogota,INDUSTRIA,11
 2025-05-01,planta_ibague,INDUSTRIA,82

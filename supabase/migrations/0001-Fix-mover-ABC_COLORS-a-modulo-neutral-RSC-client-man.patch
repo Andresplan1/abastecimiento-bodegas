@@ -1,0 +1,103 @@
+From 73f0195aa4657dd7fc27036220a7f459e94a94c1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 21 Aug 2026 17:24:16 +0000
+Subject: [PATCH] Fix: mover ABC_COLORS a modulo neutral (RSC client manifest
+ error)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+El dashboard (Server Component) importaba ABC_COLORS desde charts.tsx que es
+'use client'; eso provoca 'Could not find the module charts.tsx#ABC_COLORS'
+en el manifest de React Server Components y tumba la página de Tableros.
+Se mueve ABC_COLORS y ABC_ORDEN a src/lib/abc.ts (módulo neutral) y ambos
+(charts y dashboard) lo importan de ahí.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+---
+ src/app/(app)/dashboard/page.tsx |  4 ++--
+ src/components/charts.tsx        | 15 +--------------
+ src/lib/abc.ts                   | 17 +++++++++++++++++
+ 3 files changed, 20 insertions(+), 16 deletions(-)
+ create mode 100644 src/lib/abc.ts
+
+diff --git a/src/app/(app)/dashboard/page.tsx b/src/app/(app)/dashboard/page.tsx
+index fbe0523..9fc0340 100644
+--- a/src/app/(app)/dashboard/page.tsx
++++ b/src/app/(app)/dashboard/page.tsx
+@@ -1,6 +1,7 @@
+ import { createClient } from "@/lib/supabase/server";
+ import { Kpi, SectionCard } from "@/components/ui";
+-import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc, BarrasApiladasABC, ABC_COLORS } from "@/components/charts";
++import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc, BarrasApiladasABC } from "@/components/charts";
++import { ABC_COLORS, ABC_ORDEN } from "@/lib/abc";
+ import DashFiltros from "@/components/DashFiltros";
+ import SyncInventarioBtn from "@/components/SyncInventarioBtn";
+ import type { Bodega } from "@/lib/types";
+@@ -107,7 +108,6 @@ export default async function ResumenPage({
+   });
+ 
+   // Inventario por clasificación ABC-Tendencia (por bodega externa).
+-  const ABC_ORDEN = ["A+", "A-", "B+", "B-", "C+", "C-", "D+", "D-", "E+", "E-"];
+   const abcRows = (invAbc.data ?? []) as any[];
+   const abcKeysPresentes = ABC_ORDEN.filter((k) => abcRows.some((r) => r.abc_tend === k && Number(r.valor) > 0));
+   const abcPorBodega = new Map<string, any>();
+diff --git a/src/components/charts.tsx b/src/components/charts.tsx
+index fdc094c..8dec93f 100644
+--- a/src/components/charts.tsx
++++ b/src/components/charts.tsx
+@@ -17,6 +17,7 @@ import {
+   LabelList,
+ } from "recharts";
+ import { mesCorto, num, money } from "@/lib/format";
++import { ABC_COLORS } from "@/lib/abc";
+ 
+ const MORADO = "#3B2860";
+ const ROJO = "#D40024";
+@@ -234,20 +235,6 @@ export function BarrasDespachosMes({
+   );
+ }
+ 
+-// Colores por clasificación ABC-Tendencia (verde = alta rotación … rojo = sin rotación).
+-export const ABC_COLORS: Record<string, string> = {
+-  "A+": "#15803d",
+-  "A-": "#22c55e",
+-  "B+": "#4d7c0f",
+-  "B-": "#84cc16",
+-  "C+": "#a16207",
+-  "C-": "#eab308",
+-  "D+": "#c2410c",
+-  "D-": "#f97316",
+-  "E+": "#7f1d1d",
+-  "E-": "#ef4444",
+-};
+-
+ // Barras horizontales apiladas: inventario por bodega, segmentado por ABC-Tendencia.
+ export function BarrasApiladasABC({
+   data,
+diff --git a/src/lib/abc.ts b/src/lib/abc.ts
+new file mode 100644
+index 0000000..bb2c6e1
+--- /dev/null
++++ b/src/lib/abc.ts
+@@ -0,0 +1,17 @@
++// Paleta de colores por clasificación ABC-Tendencia.
++// En un módulo neutral (sin "use client") para poder usarla tanto en
++// componentes de servidor (dashboard) como de cliente (charts).
++export const ABC_COLORS: Record<string, string> = {
++  "A+": "#15803d",
++  "A-": "#22c55e",
++  "B+": "#4d7c0f",
++  "B-": "#84cc16",
++  "C+": "#a16207",
++  "C-": "#eab308",
++  "D+": "#c2410c",
++  "D-": "#f97316",
++  "E+": "#7f1d1d",
++  "E-": "#ef4444",
++};
++
++export const ABC_ORDEN = ["A+", "A-", "B+", "B-", "C+", "C-", "D+", "D-", "E+", "E-"];
+-- 
+2.43.0
+

@@ -1,0 +1,104 @@
+From 6efbd0b0bddd52d7f92979d4d5fc756ee0bcd949 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 21 Aug 2026 20:09:23 +0000
+Subject: [PATCH] Sync despachos: leer tambien una hoja historica (anos
+ anteriores)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Permite combinar la hoja de despachos actual con una hoja histórica (otra
+Google Sheet con los años anteriores) vía DRIVE_DESPACHOS_HIST_FILE_ID y
+DRIVE_DESPACHOS_HIST_TAB. Se leen ambas, se combinan y se acumulan por mes.
+Si una fuente no se puede leer, se avisa en el mensaje de sync y se continúa
+con las demás (no se pierde el histórico ya cargado).
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+---
+ .env.example               |  6 ++++++
+ src/lib/sync-inventario.ts | 44 ++++++++++++++++++++++++++++----------
+ 2 files changed, 39 insertions(+), 11 deletions(-)
+
+diff --git a/.env.example b/.env.example
+index 8605409..2fb9ad6 100644
+--- a/.env.example
++++ b/.env.example
+@@ -33,6 +33,12 @@ GOOGLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY--
+ DRIVE_FOLDER_ID=10HebsijSa4L0TfLjhqPGhf7uZ0WJvcsT
+ # ID de la hoja de Google con los despachos (lo que va después de /d/ y antes de /edit).
+ DRIVE_DESPACHOS_FILE_ID=1JQGIUHNIiI1jKIeN3PGsVNEgkFjdcI7efGwefTOnByQ
++# (Opcional) Hoja histórica de despachos con los años anteriores. Se combina con la actual.
++# Debe estar compartida con la cuenta de servicio y tener el MISMO formato de columnas.
++DRIVE_DESPACHOS_HIST_FILE_ID=1BDJtQfk5V_-wdDj2KhysXVLta3GbrvoKVYMhLm_s3P0
++# Nombre exacto de la pestaña en la hoja histórica (si es distinto al de la hoja actual).
++# Si es igual a "(PRO-F-04) DespachosProlub", deja esta variable vacía.
++DRIVE_DESPACHOS_HIST_TAB=
+ # ID de la hoja de Google con el "REPORTE DE VENTAS" (para el modelo EOQ). La hoja
+ # debe tener una pestaña llamada exactamente "REPORTE DE VENTAS".
+ DRIVE_VENTAS_FILE_ID=
+diff --git a/src/lib/sync-inventario.ts b/src/lib/sync-inventario.ts
+index 1839273..d370638 100644
+--- a/src/lib/sync-inventario.ts
++++ b/src/lib/sync-inventario.ts
+@@ -213,16 +213,16 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
+   try {
+     const fileId = process.env.DRIVE_DESPACHOS_FILE_ID;
+     if (!fileId) throw new Error("Falta DRIVE_DESPACHOS_FILE_ID");
+-    // Leemos SOLO la pestaña de despachos con la API de Sheets (sin exportar todo el libro).
+     const sheets = sheetsClient();
+-    const resp = await sheets.spreadsheets.values.get({
+-      spreadsheetId: fileId,
+-      range: `'${DESP_TAB}'`,
+-      valueRenderOption: "UNFORMATTED_VALUE",
+-      dateTimeRenderOption: "SERIAL_NUMBER",
+-    });
+-    const values: any[][] = (resp.data.values ?? []) as any[][];
+-    const nombre = "Seguimiento de Entrega (hoja Google)";
++    // Fuentes de despachos: la hoja actual + (opcional) una hoja histórica
++    // con los años anteriores. Se combinan y se acumulan por mes.
++    const fuentes: { fileId: string; tab: string }[] = [{ fileId, tab: DESP_TAB }];
++    if (process.env.DRIVE_DESPACHOS_HIST_FILE_ID) {
++      fuentes.push({
++        fileId: process.env.DRIVE_DESPACHOS_HIST_FILE_ID,
++        tab: process.env.DRIVE_DESPACHOS_HIST_TAB || DESP_TAB,
++      });
++    }
+     // Índices de columna (0-based) en la pestaña DespachosProlub.
+     // Ojo: la columna 26 ("CANAL") trae otra clasificación; el canal real
+     // (DIRECTA RETAIL, INDUSTRIA, ...) está en la 45 ("CANAL") y 47 ("CANAL2").
+@@ -232,8 +232,30 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
+ 
+     const agg = new Map<string, any>();
+     const detalle: any[] = [];
+-    for (let i = 1; i < values.length; i++) {
+-      const row = values[i] ?? [];
++    const avisos: string[] = [];
++    // Leer todas las fuentes y juntar sus filas (saltando el encabezado de cada una).
++    const todas: any[][] = [];
++    for (const f of fuentes) {
++      try {
++        const resp = await sheets.spreadsheets.values.get({
++          spreadsheetId: f.fileId,
++          range: `'${f.tab}'`,
++          valueRenderOption: "UNFORMATTED_VALUE",
++          dateTimeRenderOption: "SERIAL_NUMBER",
++        });
++        const vals = (resp.data.values ?? []) as any[][];
++        for (let i = 1; i < vals.length; i++) todas.push(vals[i] ?? []);
++      } catch (e: any) {
++        avisos.push(`No se pudo leer la hoja ${f.fileId} (pestaña "${f.tab}"): ${e?.message ?? e}`);
++      }
++    }
++    const nombre =
++      "Seguimiento de Entrega" +
++      (fuentes.length > 1 ? ` (${fuentes.length} hojas)` : "") +
++      (avisos.length ? ` — ⚠ ${avisos.join(" | ")}` : "");
++
++    for (let i = 0; i < todas.length; i++) {
++      const row = todas[i] ?? [];
+       const periodo = periodoDe(row[C.FECHA]);
+       if (!periodo) continue;
+       const origen = String(row[C.ORIGEN] ?? "").trim();
+-- 
+2.43.0
+

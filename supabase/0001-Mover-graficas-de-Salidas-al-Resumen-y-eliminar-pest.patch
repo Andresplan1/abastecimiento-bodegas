@@ -1,0 +1,219 @@
+From 3be9108db91b4bba581fe1aa4e3e32357d14a451 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 21 Aug 2026 12:56:40 +0000
+Subject: [PATCH] =?UTF-8?q?Mover=20graficas=20de=20%=20Salidas=20al=20Resu?=
+ =?UTF-8?q?men=20y=20eliminar=20pesta=C3=B1a=20%=20Salidas?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Resumen gerencial: agrega 'Despachos por bodega externa' (barras) y
+  'Tendencia mensual del % de despachos desde externas' (línea).
+- Elimina la pestaña '% Salidas' (DashboardTabs) y su ruta /dashboard/salidas.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+---
+ src/app/(app)/dashboard/page.tsx         |  26 +++++-
+ src/app/(app)/dashboard/salidas/page.tsx | 110 -----------------------
+ src/components/DashboardTabs.tsx         |  11 ---
+ 3 files changed, 25 insertions(+), 122 deletions(-)
+ delete mode 100644 src/app/(app)/dashboard/salidas/page.tsx
+
+diff --git a/src/app/(app)/dashboard/page.tsx b/src/app/(app)/dashboard/page.tsx
+index 33135d5..70385f2 100644
+--- a/src/app/(app)/dashboard/page.tsx
++++ b/src/app/(app)/dashboard/page.tsx
+@@ -1,6 +1,6 @@
+ import { createClient } from "@/lib/supabase/server";
+ import { Kpi, SectionCard } from "@/components/ui";
+-import { Dona, DonaMulti, BarrasDespachosMes } from "@/components/charts";
++import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc } from "@/components/charts";
+ import DashFiltros from "@/components/DashFiltros";
+ import SyncInventarioBtn from "@/components/SyncInventarioBtn";
+ import type { Bodega } from "@/lib/types";
+@@ -95,6 +95,16 @@ export default async function ResumenPage({
+   const motivosData = (motivos.data ?? []).map((m: any) => ({ name: m.motivo, value: Number(m.n) }));
+   const totalMotivos = motivosData.reduce((a: number, m: any) => a + m.value, 0);
+ 
++  // Despachos por bodega externa (barras) y tendencia mensual del % externas (línea)
++  const barrasBodega = (porOrigen.data ?? [])
++    .filter((r: any) => r.tipo_origen === "ext")
++    .map((r: any) => ({ nombre: r.origen, valor: Number(r.num_despachos) }));
++  const trendPct = (mensual.data ?? []).map((r: any) => {
++    const e = Number(r.desp_externa);
++    const t = e + Number(r.desp_ibague);
++    return { periodo: r.periodo, pct: t > 0 ? Math.round((e / t) * 1000) / 10 : 0 };
++  });
++
+   const periodoTxt = anio ? (mes ? `${anio}-${String(mes).padStart(2, "0")}` : `${anio}`) : "todo el histórico";
+ 
+   return (
+@@ -181,6 +191,20 @@ export default async function ResumenPage({
+         </SectionCard>
+       </div>
+ 
++      <SectionCard
++        titulo="Despachos por bodega externa"
++        desc="Número de envíos por cada origen externo."
++      >
++        <BarrasBodegas data={barrasBodega} color="#D40024" />
++      </SectionCard>
++
++      <SectionCard
++        titulo="Tendencia mensual del % de despachos desde externas"
++        desc="Evolución del porcentaje de envíos que salen de bodegas externas mes a mes."
++      >
++        <LineaPorc data={trendPct} />
++      </SectionCard>
++
+       {/* TARJETAS después */}
+       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+         <Kpi titulo={`Despachos desde ${bodegaSel ? bodegaSel.nombre : "externas"}`} valor={num(dExt)} color="text-rojo" sub={`${pct(pctDesp)} del total`} />
+diff --git a/src/app/(app)/dashboard/salidas/page.tsx b/src/app/(app)/dashboard/salidas/page.tsx
+deleted file mode 100644
+index 90dbb5a..0000000
+--- a/src/app/(app)/dashboard/salidas/page.tsx
++++ /dev/null
+@@ -1,110 +0,0 @@
+-import { createClient } from "@/lib/supabase/server";
+-import type { Bodega } from "@/lib/types";
+-import { Kpi, SectionCard } from "@/components/ui";
+-import { Dona, BarrasBodegas, LineaPorc } from "@/components/charts";
+-import DashFiltros from "@/components/DashFiltros";
+-import { num, pct } from "@/lib/format";
+-
+-export const dynamic = "force-dynamic";
+-
+-export default async function SalidasPage({
+-  searchParams,
+-}: {
+-  searchParams: { canal?: string; bodega?: string; anio?: string; mes?: string };
+-}) {
+-  const supabase = createClient();
+-  const { data: bodegasData } = await supabase
+-    .from("bodegas")
+-    .select("*")
+-    .eq("es_externa", true)
+-    .order("nombre");
+-  const bodegas = (bodegasData ?? []) as Bodega[];
+-  const bodegaId = Number(searchParams.bodega) || null;
+-  const bodegaSel = bodegas.find((b) => b.id === bodegaId);
+-  const pCiudad = bodegaSel?.ciudad ?? null;
+-
+-  const canalSel = searchParams.canal ?? "DIRECTA RETAIL";
+-  const pCanal = canalSel === "TODOS" ? "" : canalSel;
+-  const anio = searchParams.anio ? Number(searchParams.anio) : null;
+-  const mes = searchParams.mes ? Number(searchParams.mes) : null;
+-  let desde: string | null = null;
+-  let hasta: string | null = null;
+-  if (anio) {
+-    if (mes) {
+-      const mm = String(mes).padStart(2, "0");
+-      desde = `${anio}-${mm}-01`;
+-      hasta = `${anio}-${mm}-01`;
+-    } else {
+-      desde = `${anio}-01-01`;
+-      hasta = `${anio}-12-01`;
+-    }
+-  }
+-  const anioActual = new Date().getFullYear();
+-  const anios = [anioActual, anioActual - 1];
+-
+-  const [split, porOrigen, mensual, canales] = await Promise.all([
+-    supabase.rpc("rpc_dreales_split", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
+-    supabase.rpc("rpc_dreales_por_origen", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
+-    supabase.rpc("rpc_dreales_mensual", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
+-    supabase.rpc("rpc_dreales_canales", {}),
+-  ]);
+-
+-  if (split.error) {
+-    return (
+-      <SectionCard titulo="Pendiente de migración">
+-        <p className="text-sm text-gray-600">Falta ejecutar las migraciones y sincronizar los despachos.</p>
+-      </SectionCard>
+-    );
+-  }
+-
+-  const s = (split.data?.[0] ?? {}) as any;
+-  const dExt = Number(s.desp_externa ?? 0);
+-  const dIba = Number(s.desp_ibague ?? 0);
+-  const dTot = dExt + dIba;
+-  const pctExt = dTot > 0 ? (dExt / dTot) * 100 : 0;
+-
+-  const barras = (porOrigen.data ?? [])
+-    .filter((r: any) => r.tipo_origen === "ext")
+-    .map((r: any) => ({ nombre: r.origen, valor: Number(r.num_despachos) }));
+-
+-  const trend = (mensual.data ?? []).map((r: any) => {
+-    const e = Number(r.desp_externa);
+-    const t = e + Number(r.desp_ibague);
+-    return { periodo: r.periodo, pct: t > 0 ? Math.round((e / t) * 1000) / 10 : 0 };
+-  });
+-
+-  const etiqueta = bodegaSel ? bodegaSel.nombre : "todas las externas";
+-
+-  return (
+-    <div className="space-y-6">
+-      <div className="flex justify-end">
+-        <DashFiltros canales={(canales.data ?? []).map((c: any) => c.canal)} bodegas={bodegas} anios={anios} />
+-      </div>
+-
+-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+-        <Kpi titulo={`Despachos · ${etiqueta}`} valor={num(dExt)} color="text-rojo" sub={`${pct(pctExt)} del total`} />
+-        <Kpi titulo="Despachos desde Ibagué" valor={num(dIba)} />
+-        <Kpi titulo="% de salidas desde externas" valor={pct(pctExt)} color="text-rojo" />
+-        <Kpi titulo="Total de despachos" valor={num(dTot)} />
+-      </div>
+-
+-      <div className="grid lg:grid-cols-3 gap-5">
+-        <SectionCard titulo="Reparto de salidas (despachos)" desc={`Externas vs Planta Ibagué — ${etiqueta}.`}>
+-          <Dona externa={dExt} ibague={dIba} />
+-        </SectionCard>
+-        <div className="lg:col-span-2">
+-          <SectionCard titulo="Despachos por bodega externa" desc="Número de envíos por cada origen externo.">
+-            <BarrasBodegas data={barras} color="#D40024" />
+-          </SectionCard>
+-        </div>
+-      </div>
+-
+-      <SectionCard
+-        titulo="Tendencia mensual del % de despachos desde externas"
+-        desc="Evolución del porcentaje de envíos que salen de bodegas externas mes a mes."
+-      >
+-        <LineaPorc data={trend} />
+-      </SectionCard>
+-    </div>
+-  );
+-}
+diff --git a/src/components/DashboardTabs.tsx b/src/components/DashboardTabs.tsx
+index 5b45c5c..f88722c 100644
+--- a/src/components/DashboardTabs.tsx
++++ b/src/components/DashboardTabs.tsx
+@@ -21,16 +21,6 @@ function IconZonas({ className = "" }: { className?: string }) {
+     </svg>
+   );
+ }
+-function IconSalidas({ className = "" }: { className?: string }) {
+-  return (
+-    <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+-      <path d="M3 3v18h18" />
+-      <rect x="7" y="12" width="3" height="6" rx="0.5" />
+-      <rect x="12" y="8" width="3" height="10" rx="0.5" />
+-      <rect x="17" y="5" width="3" height="13" rx="0.5" />
+-    </svg>
+-  );
+-}
+ function IconMotivos({ className = "" }: { className?: string }) {
+   return (
+     <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+@@ -44,7 +34,6 @@ function IconMotivos({ className = "" }: { className?: string }) {
+ const TABS = [
+   { href: "/dashboard", label: "Resumen gerencial", Icon: IconResumen },
+   { href: "/dashboard/zonas", label: "Zonas de despacho", Icon: IconZonas },
+-  { href: "/dashboard/salidas", label: "% Salidas", Icon: IconSalidas },
+   { href: "/dashboard/motivos", label: "Motivos de no despacho", Icon: IconMotivos },
+ ];
+ 
+-- 
+2.43.0
+

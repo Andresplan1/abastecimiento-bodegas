@@ -76,6 +76,77 @@ async function jefeDeBodega(admin: ReturnType<typeof createAdminClient>, bodega:
   return (data ?? []).map((p: any) => p.email).filter(Boolean);
 }
 
+function esOLTop(operador: string | null | undefined) {
+  const o = (operador ?? "").toUpperCase();
+  return o.includes("OL&T") || o.includes("OLT");
+}
+
+// Contactos informados que aplican a una bodega (lista de contactos_info + vendedores).
+async function contactosInformados(admin: ReturnType<typeof createAdminClient>, bodega: any): Promise<string[]> {
+  const olt = esOLTop(bodega?.operador);
+  const { data } = await admin.from("contactos_info").select("email, ambito, bodega_id, activo");
+  const emails = (data ?? [])
+    .filter((c: any) => c.activo && c.email)
+    .filter((c: any) => {
+      if (c.ambito === "todas") return true;
+      if (c.ambito === "equitel") return !olt;
+      if (c.ambito === "olt") return olt;
+      if (c.ambito === "bodega") return Number(c.bodega_id) === Number(bodega?.id);
+      return false;
+    })
+    .map((c: any) => String(c.email));
+
+  // También los vendedores/usuarios asociados a la bodega (compatibilidad).
+  const { data: vb } = await admin
+    .from("vendedor_bodegas")
+    .select("profiles(email, activo)")
+    .eq("bodega_id", bodega?.id);
+  const vendedores = (vb ?? []).map((r: any) => (r.profiles?.activo ? r.profiles?.email : null)).filter(Boolean);
+
+  return Array.from(new Set([...emails, ...vendedores]));
+}
+
+// Tabla simple para informados: SKU, Descripción y Cantidad (sin kilos).
+async function cuadroSimpleHtml(
+  admin: ReturnType<typeof createAdminClient>,
+  periodo: string,
+  bodegaId: number,
+  campo: "cantidad_asignada" | "cantidad_aprobada"
+) {
+  const { data } = await admin
+    .from("asignaciones")
+    .select("articulo, cantidad_asignada, cantidad_aprobada, productos(descripcion)")
+    .eq("periodo", periodo)
+    .eq("bodega_id", bodegaId)
+    .eq("tipo", "abastecer");
+
+  let total = 0;
+  const filas = (data ?? [])
+    .map((r: any) => {
+      const cant =
+        campo === "cantidad_aprobada" ? Number(r.cantidad_aprobada ?? r.cantidad_asignada ?? 0) : Number(r.cantidad_asignada ?? 0);
+      if (cant <= 0) return "";
+      total += cant;
+      return `<tr>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;font-size:12px">${r.articulo}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee">${r.productos?.descripcion ?? ""}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${num(cant)}</td>
+      </tr>`;
+    })
+    .join("");
+
+  return `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:8px">
+    <thead><tr style="background:#f3f4f6">
+      <th style="padding:8px;text-align:left">SKU</th>
+      <th style="padding:8px;text-align:left">Descripción</th>
+      <th style="padding:8px;text-align:right">Cantidad</th>
+    </tr></thead><tbody>${filas}</tbody>
+    <tfoot><tr style="background:#f9fafb;font-weight:bold">
+      <td style="padding:8px" colspan="2">Total de unidades</td>
+      <td style="padding:8px;text-align:right">${num(total)}</td>
+    </tr></tfoot></table>`;
+}
+
 type Tipo =
   | "asignado"
   | "despachado"
@@ -329,34 +400,42 @@ export async function notificarInformativoJefe(
   return res;
 }
 
-// C) Al APROBARSE: avisa a los comerciales de la zona qué se va a enviar.
-export async function notificarComerciales(
+// C) Informa a comerciales y demás contactos informados de la bodega.
+//    fase 'propuesto' = al solicitar aprobación (cantidades propuestas).
+//    fase 'aprobado'  = al aprobar (cantidades aprobadas).
+export async function notificarInformados(
   periodo: string,
   bodegaId: number,
+  fase: "propuesto" | "aprobado",
   creadoPor?: string
 ) {
   const admin = createAdminClient();
   const bodega = await bodegaInfo(admin, bodegaId);
-  const { data: vb } = await admin
-    .from("vendedor_bodegas")
-    .select("profiles(email, activo)")
-    .eq("bodega_id", bodegaId);
-  const to = Array.from(
-    new Set((vb ?? []).map((r: any) => (r.profiles?.activo ? r.profiles?.email : null)).filter(Boolean))
-  );
-  const { tabla, totalKg } = await cuadroHtml(admin, periodo, bodegaId, "cantidad_aprobada");
+  const to = await contactosInformados(admin, bodega);
+  if (to.length === 0) return { ok: false, error: "Sin contactos informados" };
 
-  const asunto = `Aprobado envío a ${bodega?.nombre} — productos que llegarán (${periodo.slice(0, 7)})`;
+  const campo = fase === "aprobado" ? "cantidad_aprobada" : "cantidad_asignada";
+  const tabla = await cuadroSimpleHtml(admin, periodo, bodegaId, campo);
+
+  const aprobado = fase === "aprobado";
+  const asunto = aprobado
+    ? `Se despachará a ${bodega?.nombre} — tener en stock (${periodo.slice(0, 7)})`
+    : `Envío propuesto a ${bodega?.nombre} — pendiente de aprobación (${periodo.slice(0, 7)})`;
   const cuerpo = plantilla(
-    `Envío aprobado · ${bodega?.nombre}`,
-    `<p>El jefe de <b>${bodega?.nombre}</b> (${bodega?.ciudad ?? ""}) aprobó el envío del periodo ${periodo.slice(0, 7)}.</p>
-     <p>Estos son los productos y cantidades que llegarán a la bodega. Ténganlo en cuenta para la disponibilidad.</p>
-     ${tabla}
-     <p style="margin-top:8px">Total del envío: <b>${nf1.format(totalKg)} kg</b>.</p>`,
-    `${APP_URL}/abastecimiento`
+    aprobado ? `Se va a despachar a ${bodega?.nombre}` : `Envío propuesto a ${bodega?.nombre}`,
+    aprobado
+      ? `<p>Se aprobó el envío para <b>${bodega?.nombre}</b> (${bodega?.ciudad ?? ""}), periodo ${periodo.slice(0, 7)}.</p>
+         <p>Estos son los productos y cantidades que se van a despachar a esa bodega. Por favor <b>ténganlo en cuenta
+            para mantener el stock</b>.</p>
+         ${tabla}
+         <p style="font-size:12px;color:#6b7280;margin-top:10px">Correo informativo. No requiere acción.</p>`
+      : `<p>Se solicitó la aprobación de un envío para <b>${bodega?.nombre}</b> (${bodega?.ciudad ?? ""}), periodo
+            ${periodo.slice(0, 7)}. Estas son las cantidades propuestas (pueden cambiar al aprobarse):</p>
+         ${tabla}
+         <p style="font-size:12px;color:#6b7280;margin-top:10px">Correo informativo. No requiere acción.</p>`
   );
   const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
-  await registrar(admin, "aprobado_comerciales", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
+  await registrar(admin, aprobado ? "aprobado_comerciales" : "informativo_jefe", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
   return res;
 }
 

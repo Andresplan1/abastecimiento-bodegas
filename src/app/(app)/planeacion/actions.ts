@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import {
   notificarAprobacionJefe,
   notificarInformativoJefe,
-  notificarComerciales,
+  notificarInformados,
   notificarSolicitudTraslado,
 } from "@/lib/notificaciones";
 import { revalidatePath } from "next/cache";
@@ -136,13 +136,14 @@ export async function enviarAAprobacion(formData: FormData) {
 
   // 4) Correos según el operador.
   if (olt) {
-    // OL&T: informativo al jefe + (ya aprobado) avisa comerciales y pide el traslado a logística.
+    // OL&T: informativo al jefe + (ya aprobado) avisa informados y pide el traslado a logística.
     await notificarInformativoJefe(periodo, bodegaId, user.id);
-    await notificarComerciales(periodo, bodegaId, user.id);
+    await notificarInformados(periodo, bodegaId, "aprobado", user.id);
     await notificarSolicitudTraslado(periodo, bodegaId, user.id);
   } else {
-    // Equitel: pide aprobación al jefe.
+    // Equitel: pide aprobación al jefe y avisa (copia) a los informados de que hay envío propuesto.
     await notificarAprobacionJefe(periodo, bodegaId, token, user.id);
+    await notificarInformados(periodo, bodegaId, "propuesto", user.id);
   }
 
   revalidatePath("/planeacion");

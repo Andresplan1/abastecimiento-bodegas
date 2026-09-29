@@ -1,0 +1,231 @@
+From d4ea6d06d93d48cac7b880ca0b51de20e7e50f8c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Sep 2026 21:01:21 +0000
+Subject: [PATCH] Ventas EOQ: leer del folder de Drive y tomar el .xlsx mas
+ reciente
+
+sincronizarVentas ahora lee el archivo mas reciente de DRIVE_VENTAS_FOLDER_ID
+(en vez de un unico Google Sheet), descarga el .xlsx y procesa la pestana
+'REPORTE DE VENTAS' en streaming (archivo grande ~41k filas), detectando los
+encabezados por nombre. Mantiene la agregacion por bodega externa/SKU/mes y el
+acumulado historico. DRIVE_VENTAS_FILE_ID queda como alternativa opcional.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012jqhXJ3B2mJkYf5AGjNtB3
+---
+ .env.example               |   6 +-
+ src/lib/sync-inventario.ts | 161 ++++++++++++++++++++++++++++---------
+ 2 files changed, 127 insertions(+), 40 deletions(-)
+
+diff --git a/.env.example b/.env.example
+index 2fb9ad6..2d3c539 100644
+--- a/.env.example
++++ b/.env.example
+@@ -39,8 +39,10 @@ DRIVE_DESPACHOS_HIST_FILE_ID=1BDJtQfk5V_-wdDj2KhysXVLta3GbrvoKVYMhLm_s3P0
+ # Nombre exacto de la pestaña en la hoja histórica (si es distinto al de la hoja actual).
+ # Si es igual a "(PRO-F-04) DespachosProlub", deja esta variable vacía.
+ DRIVE_DESPACHOS_HIST_TAB=
+-# ID de la hoja de Google con el "REPORTE DE VENTAS" (para el modelo EOQ). La hoja
+-# debe tener una pestaña llamada exactamente "REPORTE DE VENTAS".
++# Carpeta de Drive con el reporte de ventas (para el modelo EOQ). El sistema toma
++# el archivo .xlsx MÁS RECIENTE de la carpeta y lee su pestaña "REPORTE DE VENTAS".
++DRIVE_VENTAS_FOLDER_ID=137JGI05RmnObs0jeQzi4rVxs8Hbc4b4q
++# (Opcional, alternativa a la carpeta) ID de un archivo/hoja único de ventas.
+ DRIVE_VENTAS_FILE_ID=
+ # Secreto para proteger los cron diarios (invéntate una cadena larga).
+ CRON_SECRET=pon-aqui-una-cadena-larga-y-secreta
+diff --git a/src/lib/sync-inventario.ts b/src/lib/sync-inventario.ts
+index 3f396d9..007c67d 100644
+--- a/src/lib/sync-inventario.ts
++++ b/src/lib/sync-inventario.ts
+@@ -413,51 +413,136 @@ const CODIGOS_EXTERNOS = new Set([
+ ]);
+ const VENTAS_TAB = "REPORTE DE VENTAS";
+ 
+-// Sincroniza el reporte de ventas (una hoja de Drive) hacia ventas_detalle:
++// Devuelve el archivo de ventas más reciente: de la carpeta DRIVE_VENTAS_FOLDER_ID
++// (toma el .xlsx más nuevo) o, si no hay carpeta, del archivo DRIVE_VENTAS_FILE_ID.
++async function bufferVentas(): Promise<{ nombre: string; buf: Buffer }> {
++  const folderId = process.env.DRIVE_VENTAS_FOLDER_ID;
++  if (folderId) {
++    const drive = driveClient();
++    const list = await drive.files.list({
++      q: `'${folderId}' in parents and trashed=false`,
++      orderBy: "modifiedTime desc",
++      fields: "files(id,name,mimeType,modifiedTime)",
++      pageSize: 30,
++      supportsAllDrives: true,
++      includeItemsFromAllDrives: true,
++    });
++    const files = (list.data.files ?? []).filter((f) => {
++      const m = f.mimeType || "";
++      return (
++        m === "application/vnd.google-apps.spreadsheet" ||
++        m === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
++        (f.name || "").toLowerCase().endsWith(".xlsx")
++      );
++    });
++    if (files.length === 0) throw new Error("No se encontró ningún archivo de ventas en la carpeta de Drive");
++    return await descargarPorId(files[0].id!);
++  }
++  const fileId = process.env.DRIVE_VENTAS_FILE_ID;
++  if (!fileId) throw new Error("Falta DRIVE_VENTAS_FOLDER_ID (carpeta con el reporte de ventas)");
++  return await descargarPorId(fileId);
++}
++
++// Quita acentos y normaliza a MAYÚSCULAS/espacios simples (para comparar encabezados).
++function normHdr(v: any): string {
++  let s = v;
++  if (s && typeof s === "object") s = s.text ?? s.result ?? s.richText?.map((r: any) => r.text).join("") ?? "";
++  return String(s ?? "")
++    .normalize("NFD")
++    .replace(/[̀-ͯ]/g, "")
++    .trim()
++    .replace(/\s+/g, " ")
++    .toUpperCase();
++}
++const celTexto = (v: any): string => {
++  if (v && typeof v === "object") {
++    if (v instanceof Date) return v.toISOString();
++    return String(v.text ?? v.result ?? v.richText?.map((r: any) => r.text).join("") ?? "");
++  }
++  return String(v ?? "");
++};
++
++// Sincroniza el reporte de ventas (archivo .xlsx en Drive) hacia ventas_detalle:
+ // cantidades despachadas por SKU / bodega externa / mes. Alimenta el EOQ.
++// Lee la pestaña "REPORTE DE VENTAS" en streaming (el archivo es grande).
+ export async function sincronizarVentas(): Promise<SyncResult> {
+   const admin = createAdminClient();
+   const fecha = fechaBogota();
+   try {
+-    const fileId = process.env.DRIVE_VENTAS_FILE_ID;
+-    if (!fileId) throw new Error("Falta DRIVE_VENTAS_FILE_ID");
+-    const sheets = sheetsClient();
+-    const resp = await sheets.spreadsheets.values.get({
+-      spreadsheetId: fileId,
+-      range: `'${VENTAS_TAB}'`,
+-      valueRenderOption: "UNFORMATTED_VALUE",
+-      dateTimeRenderOption: "SERIAL_NUMBER",
+-    });
+-    const values: any[][] = (resp.data.values ?? []) as any[][];
+-    // Índices 0-based del reporte de ventas.
+-    const V = { FECHA: 5, BODEGA: 9, ZONA: 14, ARTICULO: 28, DESCRIPCION: 29, CANTIDAD: 34, GALONES: 36 };
++    const { nombre, buf } = await bufferVentas();
++    const { Readable } = await import("node:stream");
++
++    // Detecta la fila de encabezados y mapea las columnas que necesitamos.
++    const OBJETIVO: Record<string, string> = {
++      "FECHA FACTURA": "FECHA",
++      "BODEGA": "BODEGA",
++      "ZONA": "ZONA",
++      "ARTICULO": "ARTICULO",
++      "DESCRIPCION": "DESCRIPCION",
++      "CANTIDAD PEDIDA": "CANTIDAD",
++      "GALONES": "GALONES",
++    };
++    function detectar(values: any[]): Record<string, number> | null {
++      const map: Record<string, number> = {};
++      for (let c = 1; c < values.length; c++) {
++        const h = normHdr(values[c]);
++        if (OBJETIVO[h] && !(OBJETIVO[h] in map)) map[OBJETIVO[h]] = c;
++      }
++      // Es la fila de encabezados del reporte si trae al menos estas columnas.
++      if ("FECHA" in map && "BODEGA" in map && "ARTICULO" in map && "CANTIDAD" in map) return map;
++      return null;
++    }
+ 
+     const agg = new Map<string, any>();
+-    for (let i = 0; i < values.length; i++) {
+-      const row = values[i] ?? [];
+-      const periodo = periodoDe(row[V.FECHA]);
+-      if (!periodo) continue; // salta encabezados / filas sin fecha
+-      const bod = String(row[V.BODEGA] ?? "").trim();
+-      const codigo = MAP[bod];
+-      if (!codigo || !CODIGOS_EXTERNOS.has(codigo)) continue; // solo bodegas externas
+-      const articulo = String(row[V.ARTICULO] ?? "").trim();
+-      if (!articulo) continue;
+-      const key = `${periodo}|${codigo}|${articulo}`;
+-      const cur = agg.get(key) ?? {
+-        periodo,
+-        codigo,
+-        articulo,
+-        descripcion: String(row[V.DESCRIPCION] ?? "").trim(),
+-        zona: String(row[V.ZONA] ?? "").trim(),
+-        cantidad: 0,
+-        galones: 0,
+-      };
+-      cur.cantidad += nnum(row[V.CANTIDAD]);
+-      cur.galones += nnum(row[V.GALONES]);
+-      agg.set(key, cur);
++    let col: Record<string, number> | null = null;
++
++    const reader = new (ExcelJS as any).stream.xlsx.WorkbookReader(Readable.from(buf), {
++      worksheets: "emit",
++      sharedStrings: "cache",
++      styles: "ignore",
++      hyperlinks: "ignore",
++      entries: "ignore",
++    });
++
++    for await (const ws of reader) {
++      let localCol: Record<string, number> | null = null;
++      for await (const row of ws) {
++        const values = row.values as any[]; // 1-based (índice 0 vacío)
++        if (!localCol) {
++          const m = detectar(values);
++          if (m) localCol = m;
++          continue;
++        }
++        const periodo = periodoDe(values[localCol.FECHA]);
++        if (!periodo) continue;
++        const bod = celTexto(values[localCol.BODEGA]).trim();
++        const codigo = MAP[bod];
++        if (!codigo || !CODIGOS_EXTERNOS.has(codigo)) continue;
++        const articulo = celTexto(values[localCol.ARTICULO]).trim();
++        if (!articulo) continue;
++        const key = `${periodo}|${codigo}|${articulo}`;
++        const cur = agg.get(key) ?? {
++          periodo,
++          codigo,
++          articulo,
++          descripcion: localCol.DESCRIPCION ? celTexto(values[localCol.DESCRIPCION]).trim() : "",
++          zona: localCol.ZONA ? celTexto(values[localCol.ZONA]).trim() : "",
++          cantidad: 0,
++          galones: 0,
++        };
++        cur.cantidad += nnum(values[localCol.CANTIDAD]);
++        cur.galones += localCol.GALONES ? nnum(values[localCol.GALONES]) : 0;
++        agg.set(key, cur);
++      }
++      if (localCol) {
++        col = localCol;
++        break; // ya procesamos la hoja del reporte de ventas
++      }
+     }
++    if (!col) throw new Error(`No se encontró la pestaña "${VENTAS_TAB}" (o sus encabezados) en ${nombre}`);
++
+     const filas = Array.from(agg.values());
+-    // Acumular histórico: reemplazamos solo los meses presentes en la hoja.
++    // Acumular histórico: reemplazamos solo los meses presentes en el archivo.
+     const periodos = Array.from(new Set(filas.map((f) => f.periodo)));
+     if (periodos.length > 0) {
+       const { error: eDel } = await admin.from("ventas_detalle").delete().in("periodo", periodos);
+@@ -469,12 +554,12 @@ export async function sincronizarVentas(): Promise<SyncResult> {
+     }
+     await admin.from("sync_log").insert({
+       fuente: "drive-ventas",
+-      archivo: VENTAS_TAB,
++      archivo: nombre,
+       fecha_snapshot: fecha,
+       filas: filas.length,
+       exito: true,
+     });
+-    return { ok: true, archivo: VENTAS_TAB, fecha, filas: filas.length };
++    return { ok: true, archivo: nombre, fecha, filas: filas.length };
+   } catch (e: any) {
+     const msg = e?.message ?? "Error desconocido";
+     await admin.from("sync_log").insert({ fuente: "drive-ventas", fecha_snapshot: fecha, filas: 0, exito: false, error: msg });
+-- 
+2.43.0
+

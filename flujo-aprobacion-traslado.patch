@@ -1,0 +1,1968 @@
+From 66fe4fbd60271f939559e5fd4b4385219c969df4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Sep 2026 19:52:58 +0000
+Subject: [PATCH] =?UTF-8?q?Flujo=20de=20aprobaci=C3=B3n=20y=20traslado=20a?=
+ =?UTF-8?q?=20bodegas=20externas?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Implementa el proceso completo con roles:
+- Planeación envía a aprobación (Equitel = jefe aprueba; OL&T = informativo).
+- Jefe de bodega aprueba total/parcial o rechaza desde correo (página por token, sin login).
+- Al aprobar: avisa a comerciales y solicita traslado a logística.
+- Logística sube el PDF del traslado y el TRN.
+- Detección automática desde el Google Sheet: despacho (TRN en REMISION/FACTURA)
+  y entrega (link en "Prueba de Entrega"), con respaldo manual.
+- Planeación libera el producto al final.
+- Admin: pantalla "Bodegas y jefes" para el correo del jefe por bodega.
+- Cron /api/check-traslados (horario) para avanzar estados automáticamente.
+
+Requiere ejecutar en Supabase, en orden:
+  2026-09_estados_flujo.sql  (primero, agrega estados)
+  2026-09_flujo_aprobacion.sql
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012jqhXJ3B2mJkYf5AGjNtB3
+---
+ src/app/(app)/abastecimiento/actions.ts       | 204 +++++++++++----
+ src/app/(app)/abastecimiento/page.tsx         |  67 +++--
+ src/app/(app)/admin/bodegas/actions.ts        |  27 ++
+ src/app/(app)/admin/bodegas/page.tsx          |  76 ++++++
+ src/app/(app)/planeacion/actions.ts           |  86 ++++++-
+ src/app/api/check-traslados/route.ts          |  55 ++++
+ src/app/aprobar/[token]/actions.ts            | 109 ++++++++
+ src/app/aprobar/[token]/page.tsx              | 240 ++++++++++++++++++
+ src/components/AppShell.tsx                   |   1 +
+ src/components/PedidoCard.tsx                 | 147 ++++++++++-
+ src/components/PlaneacionForm.tsx             |   6 +-
+ src/components/PlaneacionTablaForm.tsx        |  10 +-
+ src/lib/flujo-traslado.ts                     |  61 +++++
+ src/lib/notificaciones.ts                     | 233 ++++++++++++++++-
+ src/lib/sheet-traslados.ts                    |  86 +++++++
+ src/lib/types.ts                              |  36 ++-
+ supabase/migrations/2026-09_estados_flujo.sql |  16 ++
+ .../migrations/2026-09_flujo_aprobacion.sql   |  91 +++++++
+ vercel.json                                   |   4 +
+ 19 files changed, 1447 insertions(+), 108 deletions(-)
+ create mode 100644 src/app/(app)/admin/bodegas/actions.ts
+ create mode 100644 src/app/(app)/admin/bodegas/page.tsx
+ create mode 100644 src/app/api/check-traslados/route.ts
+ create mode 100644 src/app/aprobar/[token]/actions.ts
+ create mode 100644 src/app/aprobar/[token]/page.tsx
+ create mode 100644 src/lib/flujo-traslado.ts
+ create mode 100644 src/lib/sheet-traslados.ts
+ create mode 100644 supabase/migrations/2026-09_estados_flujo.sql
+ create mode 100644 supabase/migrations/2026-09_flujo_aprobacion.sql
+
+diff --git a/src/app/(app)/abastecimiento/actions.ts b/src/app/(app)/abastecimiento/actions.ts
+index 1c8e908..11479bc 100644
+--- a/src/app/(app)/abastecimiento/actions.ts
++++ b/src/app/(app)/abastecimiento/actions.ts
+@@ -1,7 +1,8 @@
+ "use server";
+ 
+-import { createClient } from "@/lib/supabase/server";
++import { createClient, createAdminClient } from "@/lib/supabase/server";
+ import { notificarDespacho, notificarLiberado } from "@/lib/notificaciones";
++import { revisarUno } from "@/lib/flujo-traslado";
+ import { revalidatePath } from "next/cache";
+ 
+ type TipoMov = "abastecer" | "devolver";
+@@ -20,88 +21,179 @@ function tipoDe(formData: FormData): TipoMov {
+   return String(formData.get("tipo")) === "devolver" ? "devolver" : "abastecer";
+ }
+ 
+-// Administrador / planeación: elimina un pedido completo (periodo + bodega + tipo).
+-export async function eliminarPedido(formData: FormData) {
+-  const { supabase, perfil } = await ctx();
+-  if (!["admin", "planeacion"].includes(perfil.rol)) throw new Error("No autorizado");
+-  const periodo = String(formData.get("periodo"));
+-  const bodegaId = Number(formData.get("bodega_id"));
+-  const tipo = tipoDe(formData);
+-  const { error } = await supabase
++function claves(formData: FormData) {
++  return {
++    periodo: String(formData.get("periodo")),
++    bodegaId: Number(formData.get("bodega_id")),
++    tipo: tipoDe(formData),
++  };
++}
++
++// Actualiza el estado de TODAS las líneas de un pedido (desde -> hacia).
++async function moverEstado(
++  supabase: ReturnType<typeof createClient>,
++  periodo: string,
++  bodegaId: number,
++  tipo: TipoMov,
++  desde: string[] | null,
++  hacia: string,
++  extra: Record<string, any> = {}
++) {
++  let q = supabase
+     .from("asignaciones")
+-    .delete()
++    .update({ estado: hacia, ...extra })
+     .eq("periodo", periodo)
+     .eq("bodega_id", bodegaId)
+     .eq("tipo", tipo);
++  if (desde) q = q.in("estado", desde);
++  const { error } = await q;
+   if (error) throw new Error(error.message);
++}
++
++async function actualizarHeader(
++  supabase: ReturnType<typeof createClient>,
++  periodo: string,
++  bodegaId: number,
++  campos: Record<string, any>
++) {
++  await supabase
++    .from("pedidos_traslado")
++    .update(campos)
++    .eq("periodo", periodo)
++    .eq("bodega_id", bodegaId)
++    .eq("tipo", "abastecer");
++}
++
++// Administrador / planeación: elimina un pedido completo (periodo + bodega + tipo).
++export async function eliminarPedido(formData: FormData) {
++  const { supabase, perfil } = await ctx();
++  if (!["admin", "planeacion"].includes(perfil.rol)) throw new Error("No autorizado");
++  const { periodo, bodegaId, tipo } = claves(formData);
++  await supabase.from("asignaciones").delete().eq("periodo", periodo).eq("bodega_id", bodegaId).eq("tipo", tipo);
++  if (tipo === "abastecer")
++    await supabase.from("pedidos_traslado").delete().eq("periodo", periodo).eq("bodega_id", bodegaId).eq("tipo", "abastecer");
+   revalidatePath("/abastecimiento");
+   revalidatePath("/planeacion/traslados");
+ }
+ 
+-// Logística: marca la salida (despacho / recogida) y notifica.
++// -----------------------------------------------------------------------------
++//  FLUJO ABASTECER (nuevo)
++// -----------------------------------------------------------------------------
++
++// Logística sube el PDF del traslado y registra el TRN. Estado -> traslado_cargado.
++export async function cargarTraslado(formData: FormData) {
++  const { supabase, perfil } = await ctx();
++  if (!["logistica", "admin"].includes(perfil.rol)) throw new Error("Solo logística puede cargar el traslado");
++  const { periodo, bodegaId } = claves(formData);
++  const trn = String(formData.get("trn") || "").trim();
++  if (!trn) throw new Error("Escribe el número TRN del traslado");
++
++  const archivo = formData.get("archivo") as File | null;
++  let pdfUrl: string | null = null;
++  if (archivo && archivo.size > 0) {
++    const ext = (archivo.name.split(".").pop() || "pdf").toLowerCase();
++    const path = `traslados/${bodegaId}/${periodo}_${Date.now()}.${ext}`;
++    const { error: upErr } = await supabase.storage
++      .from("soportes")
++      .upload(path, archivo, { upsert: true, contentType: archivo.type || "application/pdf" });
++    if (upErr) throw new Error(`No se pudo subir el PDF: ${upErr.message}`);
++    const { data: pub } = supabase.storage.from("soportes").getPublicUrl(path);
++    pdfUrl = pub?.publicUrl ?? null;
++  }
++
++  const now = new Date().toISOString();
++  await moverEstado(supabase, periodo, bodegaId, "abastecer", ["aprobado"], "traslado_cargado", { updated_at: now });
++  await actualizarHeader(supabase, periodo, bodegaId, {
++    trn,
++    traslado_pdf_url: pdfUrl,
++    traslado_cargado_at: now,
++    estado: "traslado_cargado",
++  });
++  revalidatePath("/abastecimiento");
++}
++
++// Revisa el Google Sheet por el TRN: confirma despacho (col C/D) y entrega (col Y).
++// Usa el admin client para actualizar (la sincronización es una acción controlada).
++export async function revisarTrasladoEnSheet(formData: FormData) {
++  await ctx(); // exige sesión
++  const { periodo, bodegaId } = claves(formData);
++  const admin = createAdminClient();
++  await revisarUno(admin, periodo, bodegaId);
++  revalidatePath("/abastecimiento");
++}
++
++// Respaldo manual de logística: marca el despacho aunque el Sheet no lo muestre aún.
++export async function confirmarDespachoManual(formData: FormData) {
++  const { supabase, user, perfil } = await ctx();
++  if (!["logistica", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
++  const { periodo, bodegaId } = claves(formData);
++  const now = new Date().toISOString();
++  await moverEstado(supabase, periodo, bodegaId, "abastecer", ["traslado_cargado"], "en_transito", {
++    despachado_at: now,
++    updated_at: now,
++  });
++  await actualizarHeader(supabase, periodo, bodegaId, { estado: "en_transito", despachado_at: now });
++  await notificarDespacho(periodo, bodegaId, user.id, "abastecer");
++  revalidatePath("/abastecimiento");
++}
++
++// Respaldo manual: confirma la entrega en la bodega (si el Sheet no la muestra).
++export async function confirmarEntregaManual(formData: FormData) {
++  const { supabase, perfil } = await ctx();
++  if (!["logistica", "admin", "jefe_bodega"].includes(perfil.rol)) throw new Error("No autorizado");
++  const { periodo, bodegaId } = claves(formData);
++  if (perfil.rol === "jefe_bodega" && perfil.bodega_id !== bodegaId)
++    throw new Error("Solo puedes confirmar tu bodega");
++  const now = new Date().toISOString();
++  await moverEstado(supabase, periodo, bodegaId, "abastecer", ["en_transito"], "recibido", {
++    recibido_at: now,
++    updated_at: now,
++  });
++  await actualizarHeader(supabase, periodo, bodegaId, { estado: "recibido", entregado_at: now });
++  revalidatePath("/abastecimiento");
++}
++
++// -----------------------------------------------------------------------------
++//  DEVOLVER (flujo existente) + cierre común
++// -----------------------------------------------------------------------------
++
++// Logística: marca la salida de una devolución (asignado -> en_transito).
+ export async function marcarDespachado(formData: FormData) {
+   const { supabase, user, perfil } = await ctx();
+   if (!["logistica", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
+-  const periodo = String(formData.get("periodo"));
+-  const bodegaId = Number(formData.get("bodega_id"));
+-  const tipo = tipoDe(formData);
+-  const { error } = await supabase
+-    .from("asignaciones")
+-    .update({ estado: "en_transito", despachado_at: new Date().toISOString() })
+-    .eq("periodo", periodo)
+-    .eq("bodega_id", bodegaId)
+-    .eq("tipo", tipo)
+-    .eq("estado", "asignado");
+-  if (error) throw new Error(error.message);
++  const { periodo, bodegaId, tipo } = claves(formData);
++  await moverEstado(supabase, periodo, bodegaId, tipo, ["asignado"], "en_transito", {
++    despachado_at: new Date().toISOString(),
++  });
+   await notificarDespacho(periodo, bodegaId, user.id, tipo);
+   revalidatePath("/abastecimiento");
+ }
+ 
+-// Confirma recepción. Abastecer: jefe de la bodega. Devolver: logística/planeación (llega a planta).
++// Devolución: confirma recepción en planta (en_transito -> recibido).
+ export async function confirmarRecepcion(formData: FormData) {
+   const { supabase, perfil } = await ctx();
+-  const bodegaId = Number(formData.get("bodega_id"));
+-  const tipo = tipoDe(formData);
+-  if (tipo === "devolver") {
+-    if (!["logistica", "planeacion", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
+-  } else {
+-    if (!["jefe_bodega", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
+-    if (perfil.rol === "jefe_bodega" && perfil.bodega_id !== bodegaId)
+-      throw new Error("Solo puedes confirmar tu bodega");
+-  }
+-  const periodo = String(formData.get("periodo"));
+-  const { error } = await supabase
+-    .from("asignaciones")
+-    .update({ estado: "recibido", recibido_at: new Date().toISOString() })
+-    .eq("periodo", periodo)
+-    .eq("bodega_id", bodegaId)
+-    .eq("tipo", tipo)
+-    .eq("estado", "en_transito");
+-  if (error) throw new Error(error.message);
++  const { periodo, bodegaId, tipo } = claves(formData);
++  if (tipo !== "devolver") throw new Error("Acción solo para devoluciones");
++  if (!["logistica", "planeacion", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
++  await moverEstado(supabase, periodo, bodegaId, tipo, ["en_transito"], "recibido", {
++    recibido_at: new Date().toISOString(),
++  });
+   revalidatePath("/abastecimiento");
+ }
+ 
+-// Cierra el proceso (libera / recibido en planta) y notifica.
++// Cierre. Abastecer: planeación LIBERA el producto (recibido -> liberado).
++//         Devolver: logística/planeación cierra la devolución.
+ export async function liberar(formData: FormData) {
+   const { supabase, user, perfil } = await ctx();
+-  const bodegaId = Number(formData.get("bodega_id"));
+-  const tipo = tipoDe(formData);
++  const { periodo, bodegaId, tipo } = claves(formData);
+   if (tipo === "devolver") {
+     if (!["logistica", "planeacion", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
+   } else {
+-    if (!["jefe_bodega", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
+-    if (perfil.rol === "jefe_bodega" && perfil.bodega_id !== bodegaId)
+-      throw new Error("Solo puedes liberar tu bodega");
++    if (!["planeacion", "admin"].includes(perfil.rol)) throw new Error("Solo planeación libera el producto");
+   }
+-  const periodo = String(formData.get("periodo"));
+-  const { error } = await supabase
+-    .from("asignaciones")
+-    .update({ estado: "liberado", liberado_at: new Date().toISOString() })
+-    .eq("periodo", periodo)
+-    .eq("bodega_id", bodegaId)
+-    .eq("tipo", tipo)
+-    .eq("estado", "recibido");
+-  if (error) throw new Error(error.message);
++  const now = new Date().toISOString();
++  await moverEstado(supabase, periodo, bodegaId, tipo, ["recibido"], "liberado", { liberado_at: now });
++  if (tipo === "abastecer") await actualizarHeader(supabase, periodo, bodegaId, { estado: "liberado", liberado_at: now });
+   await notificarLiberado(periodo, bodegaId, user.id, tipo);
+   revalidatePath("/abastecimiento");
+ }
+diff --git a/src/app/(app)/abastecimiento/page.tsx b/src/app/(app)/abastecimiento/page.tsx
+index 23210d1..b30da31 100644
+--- a/src/app/(app)/abastecimiento/page.tsx
++++ b/src/app/(app)/abastecimiento/page.tsx
+@@ -6,6 +6,8 @@ import PedidoCard, { type Grupo } from "@/components/PedidoCard";
+ 
+ export const dynamic = "force-dynamic";
+ 
++const ESTADOS_APROBADOS = ["aprobado", "traslado_cargado", "en_transito", "recibido", "liberado"];
++
+ export default async function AbastecimientoPage() {
+   const profile = await requireProfile();
+   const supabase = createClient();
+@@ -17,38 +19,57 @@ export default async function AbastecimientoPage() {
+     bodegasVendedor = (data ?? []).map((r: any) => r.bodega_id);
+   }
+ 
+-  const { data } = await supabase
+-    .from("asignaciones")
+-    .select(
+-      "periodo, bodega_id, estado, tipo, cantidad_asignada, articulo, bodegas(nombre, ciudad), productos(descripcion, galones_por_unidad)"
+-    )
+-    .neq("estado", "borrador")
+-    .order("periodo", { ascending: false });
++  const [{ data }, { data: headers }] = await Promise.all([
++    supabase
++      .from("asignaciones")
++      .select(
++        "periodo, bodega_id, estado, tipo, cantidad_asignada, cantidad_aprobada, articulo, bodegas(nombre, ciudad), productos(descripcion, galones_por_unidad)"
++      )
++      .neq("estado", "borrador")
++      .order("periodo", { ascending: false }),
++    supabase.from("pedidos_traslado").select("*"),
++  ]);
++
++  const hdrMap = new Map<string, any>();
++  (headers ?? []).forEach((h: any) => hdrMap.set(`${h.periodo}__${h.bodega_id}__${h.tipo}`, h));
+ 
+   let filas = (data ?? []) as any[];
+   if (bodegasVendedor) filas = filas.filter((f) => bodegasVendedor!.includes(f.bodega_id));
+   if (profile.rol === "jefe_bodega" && profile.bodega_id)
+     filas = filas.filter((f) => f.bodega_id === profile.bodega_id);
+ 
+-  // Agrupar por periodo + bodega, con sus líneas y kilos
++  // Agrupar por periodo + bodega + tipo, con sus líneas y kilos
+   const mapa = new Map<string, Grupo>();
+   for (const f of filas) {
+     const tipo = f.tipo === "devolver" ? "devolver" : "abastecer";
+     const key = `${f.periodo}__${f.bodega_id}__${tipo}`;
++    const usarAprobada = ESTADOS_APROBADOS.includes(f.estado);
++    const cantidad = usarAprobada
++      ? Number(f.cantidad_aprobada ?? f.cantidad_asignada ?? 0)
++      : Number(f.cantidad_asignada ?? 0);
++    if (usarAprobada && cantidad <= 0) continue; // líneas no aprobadas se ocultan
++
+     const g =
+       mapa.get(key) ??
+-      ({
+-        periodo: f.periodo,
+-        bodega_id: f.bodega_id,
+-        bodega: f.bodegas?.nombre ?? "",
+-        ciudad: f.bodegas?.ciudad ?? null,
+-        estado: f.estado as EstadoAsignacion,
+-        tipo,
+-        totalCantidad: 0,
+-        totalKilos: 0,
+-        lineas: [],
+-      } as Grupo);
+-    const cantidad = Number(f.cantidad_asignada ?? 0);
++      (() => {
++        const h = hdrMap.get(key);
++        return {
++          periodo: f.periodo,
++          bodega_id: f.bodega_id,
++          bodega: f.bodegas?.nombre ?? "",
++          ciudad: f.bodegas?.ciudad ?? null,
++          estado: f.estado as EstadoAsignacion,
++          tipo,
++          totalCantidad: 0,
++          totalKilos: 0,
++          lineas: [],
++          trn: h?.trn ?? null,
++          traslado_pdf_url: h?.traslado_pdf_url ?? null,
++          prueba_entrega_url: h?.prueba_entrega_url ?? null,
++          motivo_rechazo: h?.motivo_rechazo ?? null,
++          aprobado_total: h?.aprobado_total ?? null,
++        } as Grupo;
++      })();
+     const kg = kilos(cantidad, Number(f.productos?.galones_por_unidad ?? 0));
+     g.lineas.push({
+       articulo: f.articulo,
+@@ -67,14 +88,14 @@ export default async function AbastecimientoPage() {
+       <div>
+         <h1 className="text-2xl font-bold text-gray-800">Flujo de abastecimiento</h1>
+         <p className="text-gray-500 text-sm">
+-          Seguimiento: planeación asigna → logística despacha → jefe de bodega confirma y libera. Abre cada pedido
+-          para ver el listado de productos y kilos.
++          Planeación arma el pedido → el jefe de bodega aprueba por correo → logística sube el traslado (PDF + TRN) →
++          el aplicativo confirma el despacho y la entrega desde el Sheet → planeación libera el producto.
+         </p>
+       </div>
+ 
+       {grupos.length === 0 && (
+         <div className="card p-8 text-center text-gray-500 text-sm">
+-          Aún no hay abastecimientos enviados. Planeación debe asignar cantidades y enviarlas a logística.
++          Aún no hay pedidos en el flujo. Planeación debe armar las cantidades y enviarlas a aprobación.
+         </div>
+       )}
+ 
+diff --git a/src/app/(app)/admin/bodegas/actions.ts b/src/app/(app)/admin/bodegas/actions.ts
+new file mode 100644
+index 0000000..7dfcdfe
+--- /dev/null
++++ b/src/app/(app)/admin/bodegas/actions.ts
+@@ -0,0 +1,27 @@
++"use server";
++
++import { createClient, createAdminClient } from "@/lib/supabase/server";
++import { revalidatePath } from "next/cache";
++
++async function assertAdmin() {
++  const supabase = createClient();
++  const {
++    data: { user },
++  } = await supabase.auth.getUser();
++  if (!user) throw new Error("No autenticado");
++  const { data } = await supabase.from("profiles").select("rol").eq("id", user.id).single();
++  if (data?.rol !== "admin") throw new Error("Solo el administrador puede gestionar bodegas");
++}
++
++export async function actualizarJefeBodega(formData: FormData) {
++  await assertAdmin();
++  const id = Number(formData.get("id"));
++  const jefe_nombre = ((formData.get("jefe_nombre") as string) || "").trim() || null;
++  const jefe_email = ((formData.get("jefe_email") as string) || "").trim() || null;
++
++  const admin = createAdminClient();
++  const { error } = await admin.from("bodegas").update({ jefe_nombre, jefe_email }).eq("id", id);
++  if (error) throw new Error(error.message);
++
++  revalidatePath("/admin/bodegas");
++}
+diff --git a/src/app/(app)/admin/bodegas/page.tsx b/src/app/(app)/admin/bodegas/page.tsx
+new file mode 100644
+index 0000000..47f04be
+--- /dev/null
++++ b/src/app/(app)/admin/bodegas/page.tsx
+@@ -0,0 +1,76 @@
++import { requireRole } from "@/lib/auth";
++import { createClient } from "@/lib/supabase/server";
++import { SectionCard } from "@/components/ui";
++import { actualizarJefeBodega } from "./actions";
++
++export const dynamic = "force-dynamic";
++
++export default async function AdminBodegasPage() {
++  await requireRole(["admin"]);
++  const supabase = createClient();
++  const { data } = await supabase
++    .from("bodegas")
++    .select("id, nombre, ciudad, operador, jefe_nombre, jefe_email")
++    .eq("es_externa", true)
++    .order("nombre");
++  const bodegas = (data ?? []) as any[];
++
++  return (
++    <div className="space-y-5">
++      <div>
++        <h1 className="text-2xl font-bold text-gray-800">Bodegas y jefes</h1>
++        <p className="text-gray-500 text-sm max-w-2xl">
++          Configura el correo del jefe de cada bodega externa. A ese correo llega la solicitud de aprobación del envío.
++          Las bodegas <b>OL&amp;T</b> reciben el correo solo como información (no requieren aprobación); las bodegas
++          <b> Equitel</b> deben aprobar.
++        </p>
++      </div>
++
++      <SectionCard titulo="Bodegas externas">
++        <div className="space-y-3">
++          {bodegas.map((b) => {
++            const olt = (b.operador ?? "").toUpperCase().includes("OL&T") || (b.operador ?? "").toUpperCase().includes("OLT");
++            return (
++              <form
++                key={b.id}
++                action={actualizarJefeBodega}
++                className="flex flex-col md:flex-row md:items-end gap-3 border-b border-gray-100 pb-3"
++              >
++                <input type="hidden" name="id" value={b.id} />
++                <div className="md:w-56">
++                  <p className="font-semibold text-gray-800">{b.nombre}</p>
++                  <p className="text-xs text-gray-500">
++                    {b.ciudad} ·{" "}
++                    <span className={olt ? "text-emerald-700" : "text-amber-700"}>
++                      {olt ? "OL&T (informativo)" : "Equitel (aprueba)"}
++                    </span>
++                  </p>
++                </div>
++                <div className="flex-1">
++                  <label className="text-xs text-gray-500">Nombre del jefe</label>
++                  <input
++                    name="jefe_nombre"
++                    defaultValue={b.jefe_nombre ?? ""}
++                    placeholder="Nombre"
++                    className="w-full text-sm border border-gray-300 rounded-md px-3 py-2"
++                  />
++                </div>
++                <div className="flex-1">
++                  <label className="text-xs text-gray-500">Correo del jefe</label>
++                  <input
++                    name="jefe_email"
++                    type="email"
++                    defaultValue={b.jefe_email ?? ""}
++                    placeholder="correo@ejemplo.com"
++                    className="w-full text-sm border border-gray-300 rounded-md px-3 py-2"
++                  />
++                </div>
++                <button className="btn-primary text-sm">Guardar</button>
++              </form>
++            );
++          })}
++        </div>
++      </SectionCard>
++    </div>
++  );
++}
+diff --git a/src/app/(app)/planeacion/actions.ts b/src/app/(app)/planeacion/actions.ts
+index 468839c..0ac4a2c 100644
+--- a/src/app/(app)/planeacion/actions.ts
++++ b/src/app/(app)/planeacion/actions.ts
+@@ -1,7 +1,12 @@
+ "use server";
+ 
+ import { createClient } from "@/lib/supabase/server";
+-import { notificarLogistica } from "@/lib/notificaciones";
++import {
++  notificarAprobacionJefe,
++  notificarInformativoJefe,
++  notificarComerciales,
++  notificarSolicitudTraslado,
++} from "@/lib/notificaciones";
+ import { revalidatePath } from "next/cache";
+ 
+ async function requireUser() {
+@@ -33,8 +38,9 @@ async function upsertLineas(
+   periodo: string,
+   bodegaId: number,
+   userId: string,
+-  estado: "borrador" | "asignado",
+-  lineas: { articulo: string; cantidad: number; sugerida: number }[]
++  estado: "borrador" | "pendiente_aprobacion" | "aprobado",
++  lineas: { articulo: string; cantidad: number; sugerida: number }[],
++  aprobadaIgualAsignada = false
+ ) {
+   const now = new Date().toISOString();
+   const rows = lineas.map((l) => ({
+@@ -44,9 +50,12 @@ async function upsertLineas(
+     tipo: "abastecer",
+     cantidad_sugerida: l.sugerida,
+     cantidad_asignada: l.cantidad,
++    // OL&T se aprueba automáticamente: la cantidad aprobada = la asignada.
++    // Equitel: se limpia hasta que el jefe responda.
++    cantidad_aprobada: aprobadaIgualAsignada ? l.cantidad : null,
+     estado,
+     creado_por: userId,
+-    asignado_at: estado === "asignado" ? now : null,
++    asignado_at: null,
+     updated_at: now,
+   }));
+   if (rows.length === 0) return;
+@@ -66,13 +75,76 @@ export async function guardarBorrador(formData: FormData) {
+   revalidatePath("/abastecimiento");
+ }
+ 
+-export async function enviarALogistica(formData: FormData) {
++function esOLT(operador: string | null | undefined) {
++  const o = (operador ?? "").toUpperCase();
++  return o.includes("OL&T") || o.includes("OLT");
++}
++
++// Planeación envía el pedido: Equitel → aprobación del jefe; OL&T → informativo (auto-aprobado).
++export async function enviarAAprobacion(formData: FormData) {
+   const { supabase, user } = await requireUser();
+   const periodo = String(formData.get("periodo"));
+   const bodegaId = Number(formData.get("bodega_id"));
+   const lineas = leerLineas(formData);
+-  await upsertLineas(supabase, periodo, bodegaId, user.id, "asignado", lineas);
+-  await notificarLogistica(periodo, bodegaId, user.id);
++  if (lineas.length === 0) throw new Error("No hay cantidades para enviar");
++
++  const { data: bodega } = await supabase.from("bodegas").select("*").eq("id", bodegaId).single();
++  const olt = esOLT((bodega as any)?.operador);
++  const now = new Date().toISOString();
++
++  // 1) Guarda las líneas con el estado inicial correcto.
++  await upsertLineas(
++    supabase,
++    periodo,
++    bodegaId,
++    user.id,
++    olt ? "aprobado" : "pendiente_aprobacion",
++    lineas,
++    olt // OL&T: cantidad_aprobada = asignada
++  );
++
++  // 2) Crea/actualiza el encabezado del pedido (conserva el token si ya existía).
++  const { error: eHdr } = await supabase.from("pedidos_traslado").upsert(
++    {
++      periodo,
++      bodega_id: bodegaId,
++      tipo: "abastecer",
++      operador: (bodega as any)?.operador ?? null,
++      requiere_aprobacion: !olt,
++      estado: olt ? "aprobado" : "pendiente_aprobacion",
++      jefe_email: (bodega as any)?.jefe_email ?? null,
++      aprobado_total: olt ? true : null,
++      motivo_rechazo: null,
++      resuelto_por: null,
++      resuelto_at: null,
++      aprobado_at: olt ? now : null,
++      creado_por: user.id,
++    },
++    { onConflict: "periodo,bodega_id,tipo" }
++  );
++  if (eHdr) throw new Error(eHdr.message);
++
++  // 3) Recupera el token para el correo.
++  const { data: hdr } = await supabase
++    .from("pedidos_traslado")
++    .select("token")
++    .eq("periodo", periodo)
++    .eq("bodega_id", bodegaId)
++    .eq("tipo", "abastecer")
++    .single();
++  const token = (hdr as any)?.token as string;
++
++  // 4) Correos según el operador.
++  if (olt) {
++    // OL&T: informativo al jefe + (ya aprobado) avisa comerciales y pide el traslado a logística.
++    await notificarInformativoJefe(periodo, bodegaId, user.id);
++    await notificarComerciales(periodo, bodegaId, user.id);
++    await notificarSolicitudTraslado(periodo, bodegaId, user.id);
++  } else {
++    // Equitel: pide aprobación al jefe.
++    await notificarAprobacionJefe(periodo, bodegaId, token, user.id);
++  }
++
+   revalidatePath("/planeacion");
+   revalidatePath("/abastecimiento");
+ }
+diff --git a/src/app/api/check-traslados/route.ts b/src/app/api/check-traslados/route.ts
+new file mode 100644
+index 0000000..e8277a9
+--- /dev/null
++++ b/src/app/api/check-traslados/route.ts
+@@ -0,0 +1,55 @@
++import { NextResponse, type NextRequest } from "next/server";
++import { createClient, createAdminClient } from "@/lib/supabase/server";
++import { revisarUno } from "@/lib/flujo-traslado";
++
++export const runtime = "nodejs";
++export const maxDuration = 60;
++export const dynamic = "force-dynamic";
++
++// Revisa el Sheet para todos los pedidos que esperan despacho o entrega,
++// y avanza su estado automáticamente. Lo dispara el cron de Vercel.
++async function correr() {
++  const admin = createAdminClient();
++  const { data: pendientes, error } = await admin
++    .from("pedidos_traslado")
++    .select("periodo, bodega_id, trn, estado")
++    .in("estado", ["traslado_cargado", "en_transito"])
++    .not("trn", "is", null);
++  if (error) return { ok: false, error: error.message };
++
++  const cambios: any[] = [];
++  for (const p of pendientes ?? []) {
++    try {
++      const r = await revisarUno(admin, (p as any).periodo, (p as any).bodega_id);
++      if (r.cambio) cambios.push({ bodega_id: (p as any).bodega_id, periodo: (p as any).periodo, cambio: r.cambio });
++    } catch {
++      // continúa con el siguiente pedido
++    }
++  }
++  return { ok: true, revisados: (pendientes ?? []).length, cambios };
++}
++
++export async function GET(req: NextRequest) {
++  const secret = process.env.CRON_SECRET;
++  const auth = req.headers.get("authorization");
++  if (!secret || auth !== `Bearer ${secret}`) {
++    return NextResponse.json({ ok: false, error: "No autorizado" }, { status: 401 });
++  }
++  const res = await correr();
++  return NextResponse.json(res, { status: res.ok ? 200 : 500 });
++}
++
++export async function POST() {
++  // POST manual: exige sesión de logística/planeación/admin.
++  const supabase = createClient();
++  const {
++    data: { user },
++  } = await supabase.auth.getUser();
++  if (!user) return NextResponse.json({ ok: false, error: "No autenticado" }, { status: 401 });
++  const { data: perfil } = await supabase.from("profiles").select("rol").eq("id", user.id).single();
++  if (!["logistica", "planeacion", "admin"].includes(perfil?.rol ?? "")) {
++    return NextResponse.json({ ok: false, error: "No autorizado" }, { status: 403 });
++  }
++  const res = await correr();
++  return NextResponse.json(res, { status: res.ok ? 200 : 500 });
++}
+diff --git a/src/app/aprobar/[token]/actions.ts b/src/app/aprobar/[token]/actions.ts
+new file mode 100644
+index 0000000..0522e65
+--- /dev/null
++++ b/src/app/aprobar/[token]/actions.ts
+@@ -0,0 +1,109 @@
++"use server";
++
++import { createAdminClient } from "@/lib/supabase/server";
++import {
++  notificarComerciales,
++  notificarSolicitudTraslado,
++  notificarRechazoPlaneacion,
++} from "@/lib/notificaciones";
++import { redirect } from "next/navigation";
++
++// Carga el encabezado del pedido a partir del token (público, sin login).
++async function pedidoPorToken(admin: ReturnType<typeof createAdminClient>, token: string) {
++  const { data } = await admin.from("pedidos_traslado").select("*").eq("token", token).single();
++  return data as any;
++}
++
++// El jefe APRUEBA (todo o parcial) desde el correo.
++export async function aprobarPorToken(formData: FormData) {
++  const admin = createAdminClient();
++  const token = String(formData.get("token"));
++  const modo = String(formData.get("modo") || "total"); // 'total' | 'parcial'
++  const ped = await pedidoPorToken(admin, token);
++  if (!ped) throw new Error("Solicitud no encontrada");
++  if (ped.estado && ped.estado !== "pendiente_aprobacion") {
++    redirect(`/aprobar/${token}`); // ya resuelto
++  }
++
++  // Líneas del pedido.
++  const { data: lineas } = await admin
++    .from("asignaciones")
++    .select("articulo, cantidad_asignada")
++    .eq("periodo", ped.periodo)
++    .eq("bodega_id", ped.bodega_id)
++    .eq("tipo", "abastecer");
++
++  const now = new Date().toISOString();
++  let todoIgual = true;
++
++  for (const l of lineas ?? []) {
++    const asignada = Number((l as any).cantidad_asignada ?? 0);
++    let aprobada = asignada;
++    if (modo === "parcial") {
++      const raw = formData.get(`cant::${(l as any).articulo}`);
++      aprobada = Math.max(0, Math.min(asignada, Number(raw ?? asignada)));
++      if (aprobada !== asignada) todoIgual = false;
++    }
++    await admin
++      .from("asignaciones")
++      .update({ cantidad_aprobada: aprobada, estado: "aprobado", updated_at: now })
++      .eq("periodo", ped.periodo)
++      .eq("bodega_id", ped.bodega_id)
++      .eq("tipo", "abastecer")
++      .eq("articulo", (l as any).articulo);
++  }
++
++  const aprobadoTotal = modo === "total" ? true : todoIgual;
++  await admin
++    .from("pedidos_traslado")
++    .update({
++      estado: "aprobado",
++      aprobado_total: aprobadoTotal,
++      resuelto_por: ped.jefe_email || "Jefe de bodega",
++      resuelto_at: now,
++      aprobado_at: now,
++      motivo_rechazo: null,
++    })
++    .eq("id", ped.id);
++
++  // Avisos: comerciales de la zona + solicitud de traslado a logística.
++  await notificarComerciales(ped.periodo, ped.bodega_id, undefined);
++  await notificarSolicitudTraslado(ped.periodo, ped.bodega_id, undefined);
++
++  redirect(`/aprobar/${token}`);
++}
++
++// El jefe RECHAZA con un motivo.
++export async function rechazarPorToken(formData: FormData) {
++  const admin = createAdminClient();
++  const token = String(formData.get("token"));
++  const motivo = String(formData.get("motivo") || "").trim();
++  const ped = await pedidoPorToken(admin, token);
++  if (!ped) throw new Error("Solicitud no encontrada");
++  if (ped.estado && ped.estado !== "pendiente_aprobacion") {
++    redirect(`/aprobar/${token}`);
++  }
++
++  const now = new Date().toISOString();
++  await admin
++    .from("asignaciones")
++    .update({ estado: "rechazado", updated_at: now })
++    .eq("periodo", ped.periodo)
++    .eq("bodega_id", ped.bodega_id)
++    .eq("tipo", "abastecer");
++
++  await admin
++    .from("pedidos_traslado")
++    .update({
++      estado: "rechazado",
++      aprobado_total: false,
++      motivo_rechazo: motivo || "(sin motivo)",
++      resuelto_por: ped.jefe_email || "Jefe de bodega",
++      resuelto_at: now,
++    })
++    .eq("id", ped.id);
++
++  await notificarRechazoPlaneacion(ped.periodo, ped.bodega_id, motivo, ped.jefe_email || undefined);
++
++  redirect(`/aprobar/${token}`);
++}
+diff --git a/src/app/aprobar/[token]/page.tsx b/src/app/aprobar/[token]/page.tsx
+new file mode 100644
+index 0000000..f2e7aa9
+--- /dev/null
++++ b/src/app/aprobar/[token]/page.tsx
+@@ -0,0 +1,240 @@
++import { createAdminClient } from "@/lib/supabase/server";
++import { num, nf1, kilos } from "@/lib/format";
++import { aprobarPorToken, rechazarPorToken } from "./actions";
++
++export const dynamic = "force-dynamic";
++
++function Marco({ children }: { children: React.ReactNode }) {
++  return (
++    <div style={{ background: "#f1f5f9", minHeight: "100vh", padding: "24px 14px" }}>
++      <div style={{ maxWidth: 720, margin: "0 auto" }}>
++        <div style={{ textAlign: "center", marginBottom: 16 }}>
++          <div style={{ fontWeight: 800, color: "#1f5fa8", fontSize: 20 }}>Prolub · Bodegas externas</div>
++        </div>
++        {children}
++        <p style={{ textAlign: "center", color: "#94a3b8", fontSize: 13, marginTop: 20 }}>
++          Página segura de esta solicitud. No necesitas usuario ni contraseña.
++        </p>
++      </div>
++    </div>
++  );
++}
++
++const card: React.CSSProperties = {
++  background: "#fff",
++  border: "1px solid #e2e8f0",
++  borderRadius: 16,
++  boxShadow: "0 6px 20px rgba(20,40,80,.06)",
++  padding: 24,
++};
++
++export default async function AprobarPage({ params }: { params: { token: string } }) {
++  const admin = createAdminClient();
++  const { data: ped } = await admin.from("pedidos_traslado").select("*").eq("token", params.token).single();
++
++  if (!ped) {
++    return (
++      <Marco>
++        <div style={{ ...card, textAlign: "center" }}>
++          <div style={{ fontSize: 40 }}>🔍</div>
++          <h1 style={{ fontSize: 22, margin: "8px 0" }}>No encontramos esta solicitud</h1>
++          <p style={{ color: "#64748b" }}>Es posible que el enlace haya cambiado. Escríbenos y con gusto te reenviamos el correo.</p>
++        </div>
++      </Marco>
++    );
++  }
++
++  const p = ped as any;
++  const { data: bodega } = await admin.from("bodegas").select("nombre, ciudad, jefe_nombre").eq("id", p.bodega_id).single();
++  const b = bodega as any;
++
++  const { data: lineasData } = await admin
++    .from("asignaciones")
++    .select("articulo, cantidad_asignada, cantidad_aprobada, productos(descripcion, galones_por_unidad)")
++    .eq("periodo", p.periodo)
++    .eq("bodega_id", p.bodega_id)
++    .eq("tipo", "abastecer")
++    .order("articulo");
++  const lineas = (lineasData ?? []) as any[];
++
++  const periodo = String(p.periodo).slice(0, 7);
++  const resuelto = p.estado && p.estado !== "pendiente_aprobacion";
++
++  // --- Ya respondido: mostrar el resultado ---
++  if (resuelto) {
++    const aprobado = p.estado === "aprobado";
++    return (
++      <Marco>
++        <div style={{ ...card, textAlign: "center", borderTop: `6px solid ${aprobado ? "#0f7a3a" : "#b3261e"}` }}>
++          <div style={{ fontSize: 44 }}>{aprobado ? "✅" : "✖️"}</div>
++          <h1 style={{ fontSize: 22, margin: "8px 0" }}>
++            {aprobado ? "¡Gracias! Ya registramos tu aprobación" : "Registramos tu respuesta"}
++          </h1>
++          <p style={{ color: "#475569", fontSize: 16 }}>
++            Envío para <b>{b?.nombre}</b> · periodo {periodo}.
++          </p>
++          {aprobado ? (
++            <p style={{ color: "#475569", fontSize: 16 }}>
++              {p.aprobado_total ? "Aprobaste todo el envío." : "Aprobaste el envío con ajustes."} Ya avisamos a
++              logística para coordinar el traslado. No tienes que hacer nada más.
++            </p>
++          ) : (
++            <p style={{ color: "#475569", fontSize: 16 }}>
++              Rechazaste el envío. Motivo: <i>{p.motivo_rechazo}</i>. Planeación lo corregirá y te reenviará el correo.
++            </p>
++          )}
++        </div>
++      </Marco>
++    );
++  }
++
++  // --- Pendiente: formularios de respuesta ---
++  let totalKg = 0;
++  const filas = lineas.map((l) => {
++    const cant = Number(l.cantidad_asignada ?? 0);
++    const kg = kilos(cant, Number(l.productos?.galones_por_unidad ?? 0));
++    totalKg += kg;
++    return { ...l, cant, kg };
++  });
++
++  return (
++    <Marco>
++      <div style={{ ...card, borderTop: "6px solid #1f5fa8" }}>
++        <h1 style={{ fontSize: 24, margin: "0 0 4px" }}>Envío por aprobar</h1>
++        <p style={{ color: "#475569", fontSize: 16, marginTop: 0 }}>
++          Hola{b?.jefe_nombre ? " " + b.jefe_nombre : ""}, este es el envío para <b>{b?.nombre}</b>
++          {b?.ciudad ? ` (${b.ciudad})` : ""} · periodo <b>{periodo}</b>.
++        </p>
++        <p style={{ color: "#475569", fontSize: 16 }}>
++          Puedes <b>aprobar todo</b>, o si no te cabe, escribir en cada producto la <b>cantidad que sí puedes recibir</b> y
++          aprobar solo eso. Si no lo puedes recibir, puedes rechazarlo abajo.
++        </p>
++
++        {/* FORM APROBAR */}
++        <form action={aprobarPorToken}>
++          <input type="hidden" name="token" value={params.token} />
++          <div style={{ overflowX: "auto" }}>
++            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 15, marginTop: 8 }}>
++              <thead>
++                <tr style={{ background: "#f1f5f9", textAlign: "left" }}>
++                  <th style={{ padding: "10px 8px" }}>Producto</th>
++                  <th style={{ padding: "10px 8px", textAlign: "right" }}>Propuesto</th>
++                  <th style={{ padding: "10px 8px", textAlign: "right" }}>Puedo recibir</th>
++                </tr>
++              </thead>
++              <tbody>
++                {filas.map((f) => (
++                  <tr key={f.articulo} style={{ borderBottom: "1px solid #eef2f7" }}>
++                    <td style={{ padding: "10px 8px" }}>
++                      <div style={{ fontWeight: 600 }}>{f.productos?.descripcion ?? f.articulo}</div>
++                      <div style={{ fontSize: 12, color: "#94a3b8" }}>{f.articulo}</div>
++                    </td>
++                    <td style={{ padding: "10px 8px", textAlign: "right", whiteSpace: "nowrap" }}>{num(f.cant)}</td>
++                    <td style={{ padding: "10px 8px", textAlign: "right" }}>
++                      <input
++                        type="number"
++                        name={`cant::${f.articulo}`}
++                        defaultValue={f.cant}
++                        min={0}
++                        max={f.cant}
++                        step="any"
++                        style={{
++                          width: 96,
++                          padding: "8px 10px",
++                          fontSize: 16,
++                          border: "1px solid #cbd5e1",
++                          borderRadius: 8,
++                          textAlign: "right",
++                        }}
++                      />
++                    </td>
++                  </tr>
++                ))}
++              </tbody>
++              <tfoot>
++                <tr style={{ fontWeight: 700 }}>
++                  <td style={{ padding: "10px 8px" }}>Total del envío</td>
++                  <td colSpan={2} style={{ padding: "10px 8px", textAlign: "right", color: "#1f5fa8" }}>
++                    {nf1.format(totalKg)} kg
++                  </td>
++                </tr>
++              </tfoot>
++            </table>
++          </div>
++
++          <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 20 }}>
++            <button
++              name="modo"
++              value="total"
++              style={{
++                flex: "1 1 220px",
++                background: "#0f7a3a",
++                color: "#fff",
++                border: "none",
++                borderRadius: 12,
++                padding: "16px 18px",
++                fontSize: 18,
++                fontWeight: 800,
++                cursor: "pointer",
++              }}
++            >
++              ✅ Aprobar todo
++            </button>
++            <button
++              name="modo"
++              value="parcial"
++              style={{
++                flex: "1 1 220px",
++                background: "#1f5fa8",
++                color: "#fff",
++                border: "none",
++                borderRadius: 12,
++                padding: "16px 18px",
++                fontSize: 18,
++                fontWeight: 800,
++                cursor: "pointer",
++              }}
++            >
++              ✂️ Aprobar solo estas cantidades
++            </button>
++          </div>
++        </form>
++
++        {/* FORM RECHAZAR */}
++        <form action={rechazarPorToken} style={{ marginTop: 24, borderTop: "1px dashed #e2e8f0", paddingTop: 18 }}>
++          <input type="hidden" name="token" value={params.token} />
++          <label style={{ fontWeight: 700, fontSize: 15 }}>¿No puedes recibirlo? Cuéntanos por qué (opcional):</label>
++          <textarea
++            name="motivo"
++            rows={2}
++            placeholder="Ej.: no hay espacio de almacenamiento esta semana"
++            style={{
++              width: "100%",
++              marginTop: 8,
++              padding: 12,
++              fontSize: 16,
++              border: "1px solid #cbd5e1",
++              borderRadius: 10,
++              boxSizing: "border-box",
++            }}
++          />
++          <button
++            style={{
++              marginTop: 12,
++              background: "#fff",
++              color: "#b3261e",
++              border: "2px solid #f2c7c4",
++              borderRadius: 12,
++              padding: "14px 18px",
++              fontSize: 16,
++              fontWeight: 800,
++              cursor: "pointer",
++            }}
++          >
++            ✖️ Rechazar el envío
++          </button>
++        </form>
++      </div>
++    </Marco>
++  );
++}
+diff --git a/src/components/AppShell.tsx b/src/components/AppShell.tsx
+index 94c6613..261c470 100644
+--- a/src/components/AppShell.tsx
++++ b/src/components/AppShell.tsx
+@@ -22,6 +22,7 @@ const ITEMS: Item[] = [
+   { href: "/abastecimiento", label: "Abastecimiento", roles: ALL },
+   { href: "/logistica/cruce", label: "Cruce de pedidos", roles: ["admin", "logistica"] },
+   { href: "/admin/usuarios", label: "Usuarios", roles: ["admin"] },
++  { href: "/admin/bodegas", label: "Bodegas y jefes", roles: ["admin"] },
+   { href: "/perfil", label: "Mi perfil", roles: ALL },
+ ];
+ 
+diff --git a/src/components/PedidoCard.tsx b/src/components/PedidoCard.tsx
+index bc30216..2ddcb47 100644
+--- a/src/components/PedidoCard.tsx
++++ b/src/components/PedidoCard.tsx
+@@ -5,9 +5,13 @@ import { ESTADOS } from "@/lib/types";
+ import type { EstadoAsignacion, Rol } from "@/lib/types";
+ import { num, nf1 } from "@/lib/format";
+ import {
++  cargarTraslado,
++  revisarTrasladoEnSheet,
++  confirmarDespachoManual,
++  confirmarEntregaManual,
++  liberar,
+   marcarDespachado,
+   confirmarRecepcion,
+-  liberar,
+   eliminarPedido,
+ } from "@/app/(app)/abastecimiento/actions";
+ 
+@@ -28,6 +32,11 @@ export interface Grupo {
+   totalCantidad: number;
+   totalKilos: number;
+   lineas: Linea[];
++  trn?: string | null;
++  traslado_pdf_url?: string | null;
++  prueba_entrega_url?: string | null;
++  motivo_rechazo?: string | null;
++  aprobado_total?: boolean | null;
+ }
+ 
+ export default function PedidoCard({
+@@ -42,8 +51,8 @@ export default function PedidoCard({
+   const est = ESTADOS[g.estado];
+   const dev = g.tipo === "devolver";
+ 
+-  const puedeDespachar = ["logistica", "admin"].includes(rol);
+-  const puedeRecibir = dev ? ["logistica", "planeacion", "admin"].includes(rol) : ["jefe_bodega", "admin"].includes(rol);
++  const esLogistica = ["logistica", "admin"].includes(rol);
++  const esPlaneacion = ["planeacion", "admin"].includes(rol);
+ 
+   function Hidden() {
+     return (
+@@ -87,34 +96,151 @@ export default function PedidoCard({
+         </div>
+       </div>
+ 
++      {/* Datos del traslado, si existen */}
++      {(g.trn || g.traslado_pdf_url || g.prueba_entrega_url) && (
++        <div className="mt-3 text-xs text-gray-600 space-y-1 bg-gray-50 rounded-lg p-2">
++          {g.trn && (
++            <div>
++              TRN: <span className="font-mono font-semibold">{g.trn}</span>
++            </div>
++          )}
++          {g.traslado_pdf_url && (
++            <div>
++              <a href={g.traslado_pdf_url} target="_blank" rel="noreferrer" className="text-brand underline">
++                Ver PDF del traslado
++              </a>
++            </div>
++          )}
++          {g.prueba_entrega_url && (
++            <div>
++              <a href={g.prueba_entrega_url} target="_blank" rel="noreferrer" className="text-brand underline">
++                Ver prueba de entrega
++              </a>
++            </div>
++          )}
++        </div>
++      )}
++
++      {/* Rechazo: motivo */}
++      {g.estado === "rechazado" && (
++        <div className="mt-3 text-sm bg-red-50 border border-red-100 rounded-lg p-3 text-red-700">
++          <b>Rechazado por el jefe.</b> {g.motivo_rechazo ? `Motivo: ${g.motivo_rechazo}` : ""}
++          {esPlaneacion && (
++            <div className="mt-2">
++              <a href="/planeacion" className="btn-primary text-xs inline-block">
++                Corregir en planeación
++              </a>
++            </div>
++          )}
++        </div>
++      )}
++
++      {/* Aprobado parcial: aviso */}
++      {!dev && g.aprobado_total === false && ["aprobado", "traslado_cargado", "en_transito", "recibido", "liberado"].includes(g.estado) && (
++        <p className="mt-2 text-xs text-amber-700">✂️ Aprobado con ajustes (cantidades parciales).</p>
++      )}
++
+       <div className="mt-4 flex flex-wrap gap-2">
+         <button type="button" onClick={() => setAbierto(true)} className="btn-ghost text-xs">
+           Ver detalle del pedido
+         </button>
+-        {puedeDespachar && g.estado === "asignado" && (
++
++        {/* --- ABASTECER: pasos del flujo --- */}
++        {!dev && g.estado === "pendiente_aprobacion" && (
++          <span className="text-xs text-amber-700 self-center">⏳ Esperando aprobación del jefe de bodega (por correo).</span>
++        )}
++
++        {!dev && g.estado === "aprobado" && esLogistica && (
++          <form action={cargarTraslado} className="w-full mt-1 bg-emerald-50 border border-emerald-100 rounded-lg p-3 space-y-2">
++            <Hidden />
++            <p className="text-xs font-semibold text-emerald-800">Realiza el traslado y súbelo aquí:</p>
++            <input
++              name="trn"
++              placeholder="Número TRN (ej. TRN-0036871)"
++              required
++              className="w-full text-sm border border-gray-300 rounded-md px-3 py-2"
++            />
++            <input
++              name="archivo"
++              type="file"
++              accept="application/pdf,image/*"
++              className="w-full text-xs"
++            />
++            <button className="btn-primary text-xs">Cargar traslado</button>
++          </form>
++        )}
++        {!dev && g.estado === "aprobado" && !esLogistica && (
++          <span className="text-xs text-emerald-700 self-center">✅ Aprobado. Logística realizará el traslado.</span>
++        )}
++
++        {!dev && g.estado === "traslado_cargado" && (
++          <>
++            <form action={revisarTrasladoEnSheet}>
++              <Hidden />
++              <button className="btn-primary text-xs">Revisar despacho en el Sheet</button>
++            </form>
++            {esLogistica && (
++              <form action={confirmarDespachoManual}>
++                <Hidden />
++                <button className="btn-ghost text-xs">Marcar despachado (manual)</button>
++              </form>
++            )}
++          </>
++        )}
++
++        {!dev && g.estado === "en_transito" && (
++          <>
++            <form action={revisarTrasladoEnSheet}>
++              <Hidden />
++              <button className="btn-primary text-xs">Revisar entrega en el Sheet</button>
++            </form>
++            {esLogistica && (
++              <form action={confirmarEntregaManual}>
++                <Hidden />
++                <button className="btn-ghost text-xs">Confirmar entrega (manual)</button>
++              </form>
++            )}
++          </>
++        )}
++
++        {!dev && g.estado === "recibido" && esPlaneacion && (
++          <form action={liberar}>
++            <Hidden />
++            <button className="btn-primary text-xs">Liberar producto</button>
++          </form>
++        )}
++        {!dev && g.estado === "recibido" && !esPlaneacion && (
++          <span className="text-xs text-indigo-700 self-center">📦 Entregado. Planeación liberará el producto.</span>
++        )}
++
++        {/* --- DEVOLVER: flujo existente --- */}
++        {dev && esLogistica && g.estado === "asignado" && (
+           <form action={marcarDespachado}>
+             <Hidden />
+-            <button className="btn-primary text-xs">{dev ? "Marcar recogido" : "Marcar despachado"}</button>
++            <button className="btn-primary text-xs">Marcar recogido</button>
+           </form>
+         )}
+-        {puedeRecibir && g.estado === "en_transito" && (
++        {dev && ["logistica", "planeacion", "admin"].includes(rol) && g.estado === "en_transito" && (
+           <form action={confirmarRecepcion}>
+             <Hidden />
+-            <button className="btn-primary text-xs">{dev ? "Confirmar recepción en planta" : "Confirmar recepción"}</button>
++            <button className="btn-primary text-xs">Confirmar recepción en planta</button>
+           </form>
+         )}
+-        {puedeRecibir && g.estado === "recibido" && (
++        {dev && ["logistica", "planeacion", "admin"].includes(rol) && g.estado === "recibido" && (
+           <form action={liberar}>
+             <Hidden />
+-            <button className="btn-primary text-xs">{dev ? "Cerrar devolución" : "Liberar producto"}</button>
++            <button className="btn-primary text-xs">Cerrar devolución</button>
+           </form>
+         )}
++
++        {/* Cierre */}
+         {g.estado === "liberado" && (
+           <span className="text-xs text-green-600 self-center">
+             {dev ? "✓ Devolución recibida en planta" : "✓ Producto disponible en bodega"}
+           </span>
+         )}
+-        {(rol === "admin" || rol === "planeacion") && (
++
++        {esPlaneacion && (
+           <form action={eliminarPedido} className="ml-auto">
+             <Hidden />
+             <button
+@@ -140,6 +266,7 @@ export default function PedidoCard({
+                 </h3>
+                 <p className="text-sm text-gray-500">
+                   {g.ciudad} · Periodo {g.periodo.slice(0, 7)} · {est.label}
++                  {g.trn ? ` · TRN ${g.trn}` : ""}
+                 </p>
+               </div>
+               <div className="p-5">
+diff --git a/src/components/PlaneacionForm.tsx b/src/components/PlaneacionForm.tsx
+index 3f0f11b..21f039d 100644
+--- a/src/components/PlaneacionForm.tsx
++++ b/src/components/PlaneacionForm.tsx
+@@ -2,7 +2,7 @@
+ 
+ import { useState } from "react";
+ import { num, nf1 } from "@/lib/format";
+-import { guardarBorrador, enviarALogistica } from "@/app/(app)/planeacion/actions";
++import { guardarBorrador, enviarAAprobacion } from "@/app/(app)/planeacion/actions";
+ 
+ interface Fila {
+   articulo: string;
+@@ -52,11 +52,11 @@ export default function PlaneacionForm({
+             Guardar borrador
+           </button>
+           <button
+-            formAction={enviarALogistica}
++            formAction={enviarAAprobacion}
+             className="btn-primary"
+             onClick={() => setEnviando(true)}
+           >
+-            Enviar a logística
++            Enviar a aprobación
+           </button>
+         </div>
+       </div>
+diff --git a/src/components/PlaneacionTablaForm.tsx b/src/components/PlaneacionTablaForm.tsx
+index 9dcbc11..18ebd8a 100644
+--- a/src/components/PlaneacionTablaForm.tsx
++++ b/src/components/PlaneacionTablaForm.tsx
+@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
+ import { useRouter, usePathname, useSearchParams } from "next/navigation";
+ import { num, nf1, kilos, KG_POR_GALON } from "@/lib/format";
+ import { ABC_COLORS } from "@/lib/abc";
+-import { guardarBorrador, enviarALogistica } from "@/app/(app)/planeacion/actions";
++import { guardarBorrador, enviarAAprobacion } from "@/app/(app)/planeacion/actions";
+ 
+ export interface FilaPlan {
+   articulo: string;
+@@ -162,8 +162,8 @@ export default function PlaneacionTablaForm({
+           <button formAction={guardarBorrador} className="btn-ghost">
+             Guardar borrador
+           </button>
+-          <button formAction={enviarALogistica} className="btn-primary">
+-            Enviar a logística
++          <button formAction={enviarAAprobacion} className="btn-primary">
++            Enviar a aprobación
+           </button>
+         </div>
+       </div>
+@@ -402,8 +402,8 @@ export default function PlaneacionTablaForm({
+               <button type="button" onClick={() => window.print()} className="btn-ghost">
+                 Imprimir / PDF
+               </button>
+-              <button formAction={enviarALogistica} className="btn-primary">
+-                Enviar a logística
++              <button formAction={enviarAAprobacion} className="btn-primary">
++                Enviar a aprobación
+               </button>
+             </div>
+           </div>
+diff --git a/src/lib/flujo-traslado.ts b/src/lib/flujo-traslado.ts
+new file mode 100644
+index 0000000..15ec711
+--- /dev/null
++++ b/src/lib/flujo-traslado.ts
+@@ -0,0 +1,61 @@
++import { estadoTrasladoEnSheet } from "@/lib/sheet-traslados";
++
++// Revisa el Sheet por el TRN de un pedido y avanza su estado:
++//   traslado_cargado --(TRN en C/D)--> en_transito
++//   en_transito       --(link col Y)--> recibido
++// Recibe un admin client (Supabase service role) para poder actualizar sin RLS.
++export async function revisarUno(
++  admin: any,
++  periodo: string,
++  bodegaId: number
++): Promise<{ cambio: string | null; error?: string }> {
++  const { data: hdr } = await admin
++    .from("pedidos_traslado")
++    .select("trn, estado")
++    .eq("periodo", periodo)
++    .eq("bodega_id", bodegaId)
++    .eq("tipo", "abastecer")
++    .single();
++  if (!hdr?.trn) return { cambio: null, error: "Aún no hay TRN cargado" };
++
++  const est = await estadoTrasladoEnSheet(hdr.trn);
++  if (est.error) return { cambio: null, error: est.error };
++
++  const now = new Date().toISOString();
++  let estado: string = hdr.estado;
++  let cambio: string | null = null;
++
++  async function mover(desde: string, hacia: string, extraAsig: any, extraHdr: any) {
++    await admin
++      .from("asignaciones")
++      .update({ estado: hacia, updated_at: now, ...extraAsig })
++      .eq("periodo", periodo)
++      .eq("bodega_id", bodegaId)
++      .eq("tipo", "abastecer")
++      .eq("estado", desde);
++    await admin
++      .from("pedidos_traslado")
++      .update({ estado: hacia, ...extraHdr })
++      .eq("periodo", periodo)
++      .eq("bodega_id", bodegaId)
++      .eq("tipo", "abastecer");
++  }
++
++  if (est.despachado && estado === "traslado_cargado") {
++    await mover("traslado_cargado", "en_transito", { despachado_at: now }, { despachado_at: now });
++    estado = "en_transito";
++    cambio = "despachado";
++  }
++
++  if (est.entregaUrl && estado === "en_transito") {
++    await mover(
++      "en_transito",
++      "recibido",
++      { recibido_at: now },
++      { entregado_at: now, prueba_entrega_url: est.entregaUrl }
++    );
++    cambio = "entregado";
++  }
++
++  return { cambio };
++}
+diff --git a/src/lib/notificaciones.ts b/src/lib/notificaciones.ts
+index 2b6d115..bb6ed30 100644
+--- a/src/lib/notificaciones.ts
++++ b/src/lib/notificaciones.ts
+@@ -1,10 +1,90 @@
+ import { createAdminClient } from "@/lib/supabase/server";
+ import { enviarCorreo, plantilla } from "@/lib/email";
+-import { num } from "@/lib/format";
++import { num, nf1, kilos } from "@/lib/format";
+ 
+ const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "";
+ 
+-type Tipo = "asignado" | "despachado" | "liberado";
++// Cuadro completo (artículo, descripción, cantidad, kilos + totales) para los
++// correos del flujo. `campo` decide qué cantidad mostrar: la asignada por
++// planeación o la aprobada por el jefe (con respaldo a la asignada).
++async function cuadroHtml(
++  admin: ReturnType<typeof createAdminClient>,
++  periodo: string,
++  bodegaId: number,
++  campo: "cantidad_asignada" | "cantidad_aprobada" = "cantidad_asignada",
++  tipoMov: TipoMov = "abastecer"
++) {
++  const { data } = await admin
++    .from("asignaciones")
++    .select("articulo, cantidad_asignada, cantidad_aprobada, productos(descripcion, galones_por_unidad)")
++    .eq("periodo", periodo)
++    .eq("bodega_id", bodegaId)
++    .eq("tipo", tipoMov);
++
++  let totalCant = 0;
++  let totalKg = 0;
++  const filas = (data ?? [])
++    .map((r: any) => {
++      const cant =
++        campo === "cantidad_aprobada"
++          ? Number(r.cantidad_aprobada ?? r.cantidad_asignada ?? 0)
++          : Number(r.cantidad_asignada ?? 0);
++      if (cant <= 0) return "";
++      const kg = kilos(cant, Number(r.productos?.galones_por_unidad ?? 0));
++      totalCant += cant;
++      totalKg += kg;
++      return `<tr>
++        <td style="padding:6px 8px;border-bottom:1px solid #eee;font-size:12px">${r.articulo}</td>
++        <td style="padding:6px 8px;border-bottom:1px solid #eee">${r.productos?.descripcion ?? ""}</td>
++        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${num(cant)}</td>
++        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${kg > 0 ? nf1.format(kg) : "—"}</td>
++      </tr>`;
++    })
++    .join("");
++
++  const tabla = `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:8px">
++    <thead><tr style="background:#f3f4f6">
++      <th style="padding:8px;text-align:left">Artículo</th>
++      <th style="padding:8px;text-align:left">Descripción</th>
++      <th style="padding:8px;text-align:right">Cantidad</th>
++      <th style="padding:8px;text-align:right">Kilos</th>
++    </tr></thead><tbody>${filas}</tbody>
++    <tfoot><tr style="background:#f9fafb;font-weight:bold">
++      <td style="padding:8px" colspan="2">Total del envío</td>
++      <td style="padding:8px;text-align:right">${num(totalCant)}</td>
++      <td style="padding:8px;text-align:right">${nf1.format(totalKg)} kg</td>
++    </tr></tfoot></table>`;
++
++  return { tabla, totalCant, totalKg };
++}
++
++// Botón grande de color para los correos (más visible para el jefe de bodega).
++function boton(url: string, texto: string, color = "#3B2860") {
++  return `<a href="${url}" style="background:${color};color:#fff;text-decoration:none;padding:14px 26px;border-radius:10px;display:inline-block;font-size:16px;font-weight:bold;margin:6px 6px 0 0">${texto}</a>`;
++}
++
++// Encuentra el correo del jefe de la bodega: primero bodegas.jefe_email,
++// si no, un usuario con rol jefe_bodega asignado a esa bodega.
++async function jefeDeBodega(admin: ReturnType<typeof createAdminClient>, bodega: any): Promise<string[]> {
++  if (bodega?.jefe_email) return [String(bodega.jefe_email)];
++  const { data } = await admin
++    .from("profiles")
++    .select("email")
++    .eq("rol", "jefe_bodega")
++    .eq("bodega_id", bodega?.id)
++    .eq("activo", true);
++  return (data ?? []).map((p: any) => p.email).filter(Boolean);
++}
++
++type Tipo =
++  | "asignado"
++  | "despachado"
++  | "liberado"
++  | "aprobacion_jefe"
++  | "informativo_jefe"
++  | "aprobado_comerciales"
++  | "solicitud_traslado"
++  | "rechazo_planeacion";
+ 
+ type TipoMov = "abastecer" | "devolver";
+ 
+@@ -189,3 +269,152 @@ export async function notificarLiberado(
+   await registrar(admin, "liberado", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
+   return res;
+ }
++
++// =============================================================================
++//  FLUJO DE APROBACIÓN (abastecer)
++// =============================================================================
++
++// A) Equitel: pide aprobación al jefe de la bodega (correo con botón a la página).
++export async function notificarAprobacionJefe(
++  periodo: string,
++  bodegaId: number,
++  token: string,
++  creadoPor?: string
++) {
++  const admin = createAdminClient();
++  const bodega = await bodegaInfo(admin, bodegaId);
++  const to = await jefeDeBodega(admin, bodega);
++  const { tabla, totalKg } = await cuadroHtml(admin, periodo, bodegaId, "cantidad_asignada");
++  const url = `${APP_URL}/aprobar/${token}`;
++
++  const asunto = `Aprobar envío a ${bodega?.nombre} (${periodo.slice(0, 7)})`;
++  const cuerpo = plantilla(
++    `Envío por aprobar · ${bodega?.nombre}`,
++    `<p>Hola${bodega?.jefe_nombre ? " " + bodega.jefe_nombre : ""},</p>
++     <p>Planeación preparó el siguiente envío para <b>${bodega?.nombre}</b> (periodo ${periodo.slice(0, 7)}).
++        Por favor revísalo y respóndenos: puedes <b>aprobar todo</b>, <b>aprobar solo lo que quepa</b> ajustando cantidades,
++        o <b>rechazarlo</b> indicando el motivo.</p>
++     ${tabla}
++     <p style="margin-top:8px">Total del envío: <b>${nf1.format(totalKg)} kg</b>.</p>
++     <div style="margin-top:18px">${boton(url, "Abrir para aprobar o ajustar", "#0f7a3a")}</div>
++     <p style="font-size:12px;color:#6b7280;margin-top:16px">No necesitas usuario ni contraseña. El botón te lleva a una página segura de esta solicitud.</p>`
++  );
++  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
++  await registrar(admin, "aprobacion_jefe", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
++  return res;
++}
++
++// B) OL&T: solo informativo (siempre reciben lo despachado; no requiere respuesta).
++export async function notificarInformativoJefe(
++  periodo: string,
++  bodegaId: number,
++  creadoPor?: string
++) {
++  const admin = createAdminClient();
++  const bodega = await bodegaInfo(admin, bodegaId);
++  const to = await jefeDeBodega(admin, bodega);
++  const { tabla, totalKg } = await cuadroHtml(admin, periodo, bodegaId, "cantidad_asignada");
++
++  const asunto = `Envío programado a ${bodega?.nombre} (${periodo.slice(0, 7)})`;
++  const cuerpo = plantilla(
++    `Envío programado · ${bodega?.nombre}`,
++    `<p>Hola${bodega?.jefe_nombre ? " " + bodega.jefe_nombre : ""},</p>
++     <p>Te informamos que se programó el siguiente envío para <b>${bodega?.nombre}</b> (periodo ${periodo.slice(0, 7)}).
++        Es solo informativo; no requiere aprobación.</p>
++     ${tabla}
++     <p style="margin-top:8px">Total del envío: <b>${nf1.format(totalKg)} kg</b>.</p>`
++  );
++  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
++  await registrar(admin, "informativo_jefe", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
++  return res;
++}
++
++// C) Al APROBARSE: avisa a los comerciales de la zona qué se va a enviar.
++export async function notificarComerciales(
++  periodo: string,
++  bodegaId: number,
++  creadoPor?: string
++) {
++  const admin = createAdminClient();
++  const bodega = await bodegaInfo(admin, bodegaId);
++  const { data: vb } = await admin
++    .from("vendedor_bodegas")
++    .select("profiles(email, activo)")
++    .eq("bodega_id", bodegaId);
++  const to = Array.from(
++    new Set((vb ?? []).map((r: any) => (r.profiles?.activo ? r.profiles?.email : null)).filter(Boolean))
++  );
++  const { tabla, totalKg } = await cuadroHtml(admin, periodo, bodegaId, "cantidad_aprobada");
++
++  const asunto = `Aprobado envío a ${bodega?.nombre} — productos que llegarán (${periodo.slice(0, 7)})`;
++  const cuerpo = plantilla(
++    `Envío aprobado · ${bodega?.nombre}`,
++    `<p>El jefe de <b>${bodega?.nombre}</b> (${bodega?.ciudad ?? ""}) aprobó el envío del periodo ${periodo.slice(0, 7)}.</p>
++     <p>Estos son los productos y cantidades que llegarán a la bodega. Ténganlo en cuenta para la disponibilidad.</p>
++     ${tabla}
++     <p style="margin-top:8px">Total del envío: <b>${nf1.format(totalKg)} kg</b>.</p>`,
++    `${APP_URL}/abastecimiento`
++  );
++  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
++  await registrar(admin, "aprobado_comerciales", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
++  return res;
++}
++
++// D) Al APROBARSE: solicita a logística realizar el traslado de lo aprobado.
++export async function notificarSolicitudTraslado(
++  periodo: string,
++  bodegaId: number,
++  creadoPor?: string
++) {
++  const admin = createAdminClient();
++  const bodega = await bodegaInfo(admin, bodegaId);
++  const { data: logistica } = await admin
++    .from("profiles")
++    .select("email")
++    .eq("rol", "logistica")
++    .eq("activo", true);
++  const to = (logistica ?? []).map((p: any) => p.email).filter(Boolean);
++  const { tabla, totalKg } = await cuadroHtml(admin, periodo, bodegaId, "cantidad_aprobada");
++
++  const asunto = `Traslado por realizar → ${bodega?.nombre} (${periodo.slice(0, 7)})`;
++  const cuerpo = plantilla(
++    `Traslado por realizar · ${bodega?.nombre}`,
++    `<p>El envío a <b>${bodega?.nombre}</b> (${periodo.slice(0, 7)}) fue aprobado. Por favor realiza el traslado de estas
++        cantidades y sube el <b>PDF del traslado</b> en el aplicativo para continuar el proceso.</p>
++     ${tabla}
++     <p style="margin-top:8px">Total del envío: <b>${nf1.format(totalKg)} kg</b>.</p>`,
++    `${APP_URL}/abastecimiento`
++  );
++  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
++  await registrar(admin, "solicitud_traslado", periodo, bodegaId, to, asunto, cuerpo, res, creadoPor);
++  return res;
++}
++
++// E) Si el jefe RECHAZA: avisa a planeación para corregir.
++export async function notificarRechazoPlaneacion(
++  periodo: string,
++  bodegaId: number,
++  motivo: string,
++  resueltoPor?: string
++) {
++  const admin = createAdminClient();
++  const bodega = await bodegaInfo(admin, bodegaId);
++  const { data: dest } = await admin
++    .from("profiles")
++    .select("email")
++    .in("rol", ["planeacion", "admin"])
++    .eq("activo", true);
++  const to = (dest ?? []).map((p: any) => p.email).filter(Boolean);
++
++  const asunto = `Rechazado el envío a ${bodega?.nombre} (${periodo.slice(0, 7)})`;
++  const cuerpo = plantilla(
++    `Envío rechazado · ${bodega?.nombre}`,
++    `<p>El jefe de <b>${bodega?.nombre}</b> rechazó el envío del periodo ${periodo.slice(0, 7)}.</p>
++     <p><b>Motivo:</b> ${motivo || "(sin motivo)"}</p>
++     <p>Por favor corrige las cantidades y vuelve a enviarlo a aprobación desde el aplicativo.</p>`,
++    `${APP_URL}/planeacion`
++  );
++  const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
++  await registrar(admin, "rechazo_planeacion", periodo, bodegaId, to, asunto, cuerpo, res, resueltoPor);
++  return res;
++}
+diff --git a/src/lib/sheet-traslados.ts b/src/lib/sheet-traslados.ts
+new file mode 100644
+index 0000000..e9eac97
+--- /dev/null
++++ b/src/lib/sheet-traslados.ts
+@@ -0,0 +1,86 @@
++import { google } from "googleapis";
++
++// -----------------------------------------------------------------------------
++//  Lectura del Google Sheet de despachos para confirmar, por TRN:
++//    · DESPACHO  → el TRN aparece en REMISION (col C) o FACTURA (col D)
++//    · ENTREGA   → esa misma fila tiene un link en "Prueba de Entrega" (col Y)
++//  Se usa en el flujo de traslado (detección automática, con respaldo manual).
++// -----------------------------------------------------------------------------
++
++const DESP_TAB = process.env.DRIVE_DESPACHOS_TAB || "(PRO-F-04) DespachosProlub";
++
++// Índices dentro del rango C:Y (C = 0):  C=REMISION, D=FACTURA, Y=Prueba de Entrega
++const I_REMISION = 0; // C
++const I_FACTURA = 1; // D
++const I_PRUEBA = 22; // Y  (Y=col25, C=col3 → 25-3 = 22)
++
++function googleAuth() {
++  const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
++  const key = (process.env.GOOGLE_PRIVATE_KEY || "").replace(/\\n/g, "\n");
++  if (!email || !key) throw new Error("Faltan GOOGLE_SERVICE_ACCOUNT_EMAIL / GOOGLE_PRIVATE_KEY");
++  return new google.auth.JWT({
++    email,
++    key,
++    scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"],
++  });
++}
++
++function norm(s: unknown): string {
++  return String(s ?? "").trim().toUpperCase();
++}
++
++function esLink(s: unknown): boolean {
++  const t = String(s ?? "").trim();
++  return /^https?:\/\//i.test(t);
++}
++
++export interface EstadoSheet {
++  despachado: boolean;
++  entregaUrl: string | null;
++  error?: string;
++}
++
++/**
++ * Revisa el Sheet de despachos y devuelve si el TRN ya fue despachado
++ * (aparece en REMISION o FACTURA) y, si la tiene, la URL de la prueba de entrega.
++ */
++export async function estadoTrasladoEnSheet(trn: string): Promise<EstadoSheet> {
++  const objetivo = norm(trn);
++  if (!objetivo) return { despachado: false, entregaUrl: null };
++
++  const fileId = process.env.DRIVE_DESPACHOS_FILE_ID;
++  if (!fileId) return { despachado: false, entregaUrl: null, error: "Falta DRIVE_DESPACHOS_FILE_ID" };
++
++  try {
++    const sheets = google.sheets({ version: "v4", auth: googleAuth() });
++    const resp = await sheets.spreadsheets.values.get({
++      spreadsheetId: fileId,
++      range: `'${DESP_TAB}'!C:Y`,
++      valueRenderOption: "FORMATTED_VALUE",
++    });
++    const filas = resp.data.values ?? [];
++
++    let despachado = false;
++    let entregaUrl: string | null = null;
++
++    for (const fila of filas) {
++      const rem = norm(fila[I_REMISION]);
++      const fac = norm(fila[I_FACTURA]);
++      const coincide =
++        (rem && (rem === objetivo || rem.startsWith(objetivo))) ||
++        (fac && (fac === objetivo || fac.startsWith(objetivo)));
++      if (!coincide) continue;
++
++      despachado = true;
++      const prueba = fila[I_PRUEBA];
++      if (esLink(prueba)) {
++        entregaUrl = String(prueba).trim();
++        break; // fila con despacho + entrega: es la más completa
++      }
++    }
++
++    return { despachado, entregaUrl };
++  } catch (e: any) {
++    return { despachado: false, entregaUrl: null, error: e?.message ?? "Error leyendo el Sheet" };
++  }
++}
+diff --git a/src/lib/types.ts b/src/lib/types.ts
+index 755c63c..93114d9 100644
+--- a/src/lib/types.ts
++++ b/src/lib/types.ts
+@@ -2,7 +2,11 @@ export type Rol = "admin" | "planeacion" | "logistica" | "vendedor" | "jefe_bode
+ 
+ export type EstadoAsignacion =
+   | "borrador"
++  | "pendiente_aprobacion"
++  | "aprobado"
++  | "rechazado"
+   | "asignado"
++  | "traslado_cargado"
+   | "en_transito"
+   | "recibido"
+   | "liberado"
+@@ -55,6 +59,30 @@ export interface Asignacion {
+   liberado_at: string | null;
+ }
+ 
++export interface PedidoTraslado {
++  id: number;
++  periodo: string;
++  bodega_id: number;
++  tipo: string;
++  token: string;
++  operador: string | null;
++  requiere_aprobacion: boolean;
++  estado: string | null;
++  jefe_email: string | null;
++  aprobado_total: boolean | null;
++  motivo_rechazo: string | null;
++  resuelto_por: string | null;
++  resuelto_at: string | null;
++  trn: string | null;
++  traslado_pdf_url: string | null;
++  prueba_entrega_url: string | null;
++  aprobado_at: string | null;
++  traslado_cargado_at: string | null;
++  despachado_at: string | null;
++  entregado_at: string | null;
++  liberado_at: string | null;
++}
++
+ export const ROLES: { value: Rol; label: string; desc: string }[] = [
+   { value: "admin", label: "Administrador", desc: "Gestiona usuarios y todo el sistema" },
+   { value: "planeacion", label: "Planeación", desc: "Define las cantidades a enviar a cada bodega" },
+@@ -65,9 +93,13 @@ export const ROLES: { value: Rol; label: string; desc: string }[] = [
+ 
+ export const ESTADOS: Record<EstadoAsignacion, { label: string; color: string }> = {
+   borrador: { label: "Borrador", color: "bg-gray-100 text-gray-700" },
++  pendiente_aprobacion: { label: "Pendiente de aprobación", color: "bg-amber-100 text-amber-800" },
++  aprobado: { label: "Aprobado · por trasladar", color: "bg-emerald-100 text-emerald-700" },
++  rechazado: { label: "Rechazado · corregir", color: "bg-red-100 text-red-700" },
+   asignado: { label: "Asignado a logística", color: "bg-blue-100 text-blue-700" },
++  traslado_cargado: { label: "Traslado cargado", color: "bg-teal-100 text-teal-700" },
+   en_transito: { label: "Despachado / En tránsito", color: "bg-amber-100 text-amber-800" },
+-  recibido: { label: "Recibido en bodega", color: "bg-indigo-100 text-indigo-700" },
+-  liberado: { label: "Liberado", color: "bg-green-100 text-green-700" },
++  recibido: { label: "Entregado en bodega", color: "bg-indigo-100 text-indigo-700" },
++  liberado: { label: "Liberado · disponible", color: "bg-green-100 text-green-700" },
+   cancelado: { label: "Cancelado", color: "bg-red-100 text-red-700" },
+ };
+diff --git a/supabase/migrations/2026-09_estados_flujo.sql b/supabase/migrations/2026-09_estados_flujo.sql
+new file mode 100644
+index 0000000..a147bc1
+--- /dev/null
++++ b/supabase/migrations/2026-09_estados_flujo.sql
+@@ -0,0 +1,16 @@
++-- =============================================================================
++--  MIGRACIÓN 1 de 2 — Estados nuevos del flujo de aprobación.
++--  Agrega los valores nuevos al tipo estado_asignacion.
++--  IMPORTANTE: ejecuta ESTE archivo PRIMERO y por separado en el SQL Editor.
++--  (Postgres exige confirmar los valores nuevos antes de usarlos.)
++--  Idempotente: se puede volver a correr sin problema.
++-- =============================================================================
++
++alter type estado_asignacion add value if not exists 'pendiente_aprobacion';
++alter type estado_asignacion add value if not exists 'aprobado';
++alter type estado_asignacion add value if not exists 'rechazado';
++alter type estado_asignacion add value if not exists 'traslado_cargado';
++
++-- =============================================================================
++--  FIN — Ahora ejecuta la migración 2026-09_flujo_aprobacion.sql
++-- =============================================================================
+diff --git a/supabase/migrations/2026-09_flujo_aprobacion.sql b/supabase/migrations/2026-09_flujo_aprobacion.sql
+new file mode 100644
+index 0000000..c04e678
+--- /dev/null
++++ b/supabase/migrations/2026-09_flujo_aprobacion.sql
+@@ -0,0 +1,91 @@
++-- =============================================================================
++--  MIGRACIÓN 2 de 2 — Flujo de aprobación y traslado a bodegas externas.
++--  Ejecuta DESPUÉS de 2026-09_estados_flujo.sql. Idempotente.
++--
++--  Agrega:
++--    · asignaciones.cantidad_aprobada  (lo que el jefe aprueba, puede ser parcial)
++--    · asignaciones.tipo               (por si faltara; abastecer | devolver)
++--    · tabla pedidos_traslado          (encabezado por pedido: token, TRN, PDF,
++--                                       prueba de entrega, tiempos, motivo, etc.)
++--    · bucket de Storage "soportes"    (para el PDF del traslado)
++--    · RLS de todo lo anterior
++-- =============================================================================
++
++-- --- Cantidad aprobada por línea (parcial). NULL = aún sin aprobar. ----------
++alter table asignaciones add column if not exists cantidad_aprobada numeric;
++alter table asignaciones add column if not exists tipo text default 'abastecer';
++
++-- --- Datos del jefe de bodega (externo). Se le envía el correo de aprobación. -
++alter table bodegas add column if not exists jefe_email  text;
++alter table bodegas add column if not exists jefe_nombre text;
++
++-- --- Encabezado del pedido (una fila por periodo + bodega + tipo) -------------
++create table if not exists pedidos_traslado (
++  id                  bigserial primary key,
++  periodo             date not null,
++  bodega_id           bigint references bodegas(id) on delete cascade,
++  tipo                text not null default 'abastecer',
++  token               uuid not null default gen_random_uuid(),
++  operador            text,                 -- copia del operador de la bodega
++  requiere_aprobacion boolean default true, -- Equitel = true, OL&T = false
++  estado              text,                 -- espejo informativo del estado
++  jefe_email          text,
++  aprobado_total      boolean,
++  motivo_rechazo      text,
++  resuelto_por        text,                 -- correo/nombre del jefe que respondió
++  resuelto_at         timestamptz,
++  trn                 text,                 -- número de traslado del PDF
++  traslado_pdf_url    text,                 -- PDF del traslado (Storage)
++  prueba_entrega_url  text,                 -- link de la columna "Prueba de Entrega"
++  aprobado_at         timestamptz,
++  traslado_cargado_at timestamptz,
++  despachado_at       timestamptz,
++  entregado_at        timestamptz,
++  liberado_at         timestamptz,
++  creado_por          uuid,
++  created_at          timestamptz default now(),
++  updated_at          timestamptz default now(),
++  unique (periodo, bodega_id, tipo)
++);
++create unique index if not exists idx_pt_token on pedidos_traslado(token);
++create index if not exists idx_pt_bodega on pedidos_traslado(bodega_id);
++create index if not exists idx_pt_estado on pedidos_traslado(estado);
++create index if not exists idx_pt_trn on pedidos_traslado(trn);
++
++drop trigger if exists trg_pt_touch on pedidos_traslado;
++create trigger trg_pt_touch before update on pedidos_traslado
++  for each row execute function touch_updated_at();
++
++-- --- RLS del encabezado -------------------------------------------------------
++alter table pedidos_traslado enable row level security;
++
++drop policy if exists p_pt_read on pedidos_traslado;
++create policy p_pt_read on pedidos_traslado for select
++  using (auth.role() = 'authenticated');
++
++drop policy if exists p_pt_write on pedidos_traslado;
++create policy p_pt_write on pedidos_traslado for all
++  using (auth_rol() in ('planeacion','logistica','jefe_bodega','admin'))
++  with check (auth_rol() in ('planeacion','logistica','jefe_bodega','admin'));
++
++-- --- Storage: bucket para el PDF del traslado --------------------------------
++insert into storage.buckets (id, name, public)
++values ('soportes', 'soportes', true)
++on conflict (id) do nothing;
++
++-- Lectura pública (links del correo / Sheet); subida solo autenticados.
++drop policy if exists p_soportes_read on storage.objects;
++create policy p_soportes_read on storage.objects for select
++  using (bucket_id = 'soportes');
++
++drop policy if exists p_soportes_insert on storage.objects;
++create policy p_soportes_insert on storage.objects for insert
++  with check (bucket_id = 'soportes' and auth.role() = 'authenticated');
++
++drop policy if exists p_soportes_update on storage.objects;
++create policy p_soportes_update on storage.objects for update
++  using (bucket_id = 'soportes' and auth.role() = 'authenticated');
++
++-- =============================================================================
++--  FIN
++-- =============================================================================
+diff --git a/vercel.json b/vercel.json
+index 432a7ca..e94034a 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -11,6 +11,10 @@
+     {
+       "path": "/api/sync-ventas",
+       "schedule": "0 13 * * *"
++    },
++    {
++      "path": "/api/check-traslados",
++      "schedule": "0 * * * *"
+     }
+   ]
+ }
+-- 
+2.43.0
+

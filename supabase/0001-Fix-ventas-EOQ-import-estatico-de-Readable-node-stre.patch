@@ -1,0 +1,37 @@
+From 1ac6163ab2ce9008b6cbbd0b454bb30390bde0ae Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Sep 2026 19:30:52 +0000
+Subject: [PATCH] Fix ventas EOQ: import estatico de Readable (node:stream)
+
+El import dinamico de node:stream quedaba undefined en el bundle de Next y
+'Readable.from(buf)' fallaba con 'Cannot read properties of undefined
+(reading from)'. Se cambia a import estatico al inicio del modulo.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012jqhXJ3B2mJkYf5AGjNtB3
+---
+ src/lib/sync-inventario.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/lib/sync-inventario.ts b/src/lib/sync-inventario.ts
+index 007c67d..ad6a048 100644
+--- a/src/lib/sync-inventario.ts
++++ b/src/lib/sync-inventario.ts
+@@ -1,5 +1,6 @@
+ import { google } from "googleapis";
+ import ExcelJS from "exceljs";
++import { Readable } from "node:stream";
+ import { createAdminClient } from "@/lib/supabase/server";
+ 
+ // Mapeo del código de bodega del archivo de inventario -> código de bodega del sistema.
+@@ -470,7 +471,6 @@ export async function sincronizarVentas(): Promise<SyncResult> {
+   const fecha = fechaBogota();
+   try {
+     const { nombre, buf } = await bufferVentas();
+-    const { Readable } = await import("node:stream");
+ 
+     // Detecta la fila de encabezados y mapea las columnas que necesitamos.
+     const OBJETIVO: Record<string, string> = {
+-- 
+2.43.0
+

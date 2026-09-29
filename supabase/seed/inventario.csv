@@ -341,7 +341,6 @@ fecha_snapshot,bodega_codigo,articulo,cantidad_inventario,cantidad_disponible,ga
 2026-07-22,planta_ibague,4GSF0050-G04,38.0,38.0,152.0,4446038.0
 2026-07-22,ol_t_cali,4GSF0050-G04,9.0,9.0,36.0,1053009.0
 2026-07-22,planta_ibague,4GSF0050-T01,4.0,4.0,220.0,5903632.0
-2026-07-22,equitel_pereira,4GSL1030-C01G,0.0,0.0,0.0,0.0
 2026-07-22,ol_t_cali,4GSL1030-C12,3.0,3.0,9.0,302964.0
 2026-07-22,planta_ibague,4GSL1030-C12,3.0,3.0,9.0,302964.0
 2026-07-22,ol_t_bogota,4GSL1030-C12,3.0,3.0,9.0,302964.0
@@ -349,7 +348,6 @@ fecha_snapshot,bodega_codigo,articulo,cantidad_inventario,cantidad_disponible,ga
 2026-07-22,planta_ibague,4GSL1030-G04,68.0,38.0,272.0,7500196.0
 2026-07-22,equitel_barranquilla,4GSL1030-T01,1.0,1.0,55.0,1419469.0
 2026-07-22,planta_ibague,4GSL2050-C01,1.0,1.0,0.0,8251.0
-2026-07-22,equitel_pereira,4GSL2050-C01G,0.0,0.0,0.0,0.0
 2026-07-22,ol_t_bogota,4GSL2050-C12,1.0,1.0,3.0,104077.0
 2026-07-22,planta_ibague,4GSL2050-C12,119.0,107.0,357.0,12385163.0
 2026-07-22,ol_t_cali,4GSL2050-G04,2.0,2.0,8.0,228812.0

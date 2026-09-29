@@ -1,0 +1,56 @@
+From 7eb27610208c2bd5e253b3d5baaf2570800f446f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Sep 2026 14:32:40 +0000
+Subject: [PATCH] Planeacion: topar tambien el valor por defecto (borradores
+ viejos) a 30 dias
+
+El valor inicial del campo 'A enviar' ahora se topa a 30 dias de cobertura
+aunque venga de un borrador guardado antes (asignada_actual). Asi casos como
+el de 5 unidades (150 dias) quedan en 1 (30 dias). El usuario aun puede subirlo
+a mano si lo requiere.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012jqhXJ3B2mJkYf5AGjNtB3
+---
+ src/components/PlaneacionTablaForm.tsx | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/src/components/PlaneacionTablaForm.tsx b/src/components/PlaneacionTablaForm.tsx
+index 25eda1b..7d1c16f 100644
+--- a/src/components/PlaneacionTablaForm.tsx
++++ b/src/components/PlaneacionTablaForm.tsx
+@@ -33,6 +33,22 @@ function sugerir(f: FilaPlan): number {
+   return Math.max(0, meta - inv);
+ }
+ 
++// Máximo que se puede enviar sin que la cobertura total pase de 30 días.
++// Sin consumo no aplica tope (∞).
++function maxEnviar30(f: FilaPlan): number {
++  const consumo = Number(f.consumo_mes_zona) || 0;
++  if (consumo <= 0) return Infinity;
++  const inv = Number(f.inv_satelite) || 0;
++  return Math.max(0, Math.floor((consumo / 30) * DIAS_TOPE) - inv);
++}
++
++// Valor por defecto del campo "A enviar": la sugerencia, o lo guardado, pero
++// SIEMPRE topado a 30 días de cobertura (para no arrastrar borradores viejos).
++function valorInicial(f: FilaPlan): number {
++  const base = f.asignada_actual ?? sugerir(f);
++  return Math.min(base, maxEnviar30(f));
++}
++
+ export default function PlaneacionTablaForm({
+   filas,
+   periodo,
+@@ -48,7 +64,7 @@ export default function PlaneacionTablaForm({
+   const [verResumen, setVerResumen] = useState(false);
+   const [cant, setCant] = useState<Record<string, number>>(() => {
+     const o: Record<string, number> = {};
+-    filas.forEach((f) => (o[f.articulo] = f.asignada_actual ?? sugerir(f)));
++    filas.forEach((f) => (o[f.articulo] = valorInicial(f)));
+     return o;
+   });
+ 
+-- 
+2.43.0
+

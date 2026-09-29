@@ -1,0 +1,395 @@
+From 098d91441c4bad090d33584001e488d2e55d8796 Mon Sep 17 00:00:00 2001
+From: Andres SVR <planeacion1@gulfcolombia.com>
+Date: Tue, 11 Aug 2026 21:25:44 +0000
+Subject: [PATCH] =?UTF-8?q?Tableros:=20m=C3=B3dulo=20Motivos=20de=20no=20d?=
+ =?UTF-8?q?espacho=20(registro=20manual=20+=20resumen=20por=20motivo)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/app/(app)/dashboard/motivos/actions.ts |  43 ++++++
+ src/app/(app)/dashboard/motivos/page.tsx   | 158 +++++++++++++++++++++
+ src/components/DashboardTabs.tsx           |  10 ++
+ src/components/MotivoForm.tsx              |  70 +++++++++
+ supabase/migrations/2026-08_motivos.sql    |  50 +++++++
+ 5 files changed, 331 insertions(+)
+ create mode 100644 src/app/(app)/dashboard/motivos/actions.ts
+ create mode 100644 src/app/(app)/dashboard/motivos/page.tsx
+ create mode 100644 src/components/MotivoForm.tsx
+ create mode 100644 supabase/migrations/2026-08_motivos.sql
+
+diff --git a/src/app/(app)/dashboard/motivos/actions.ts b/src/app/(app)/dashboard/motivos/actions.ts
+new file mode 100644
+index 0000000..b5ff76c
+--- /dev/null
++++ b/src/app/(app)/dashboard/motivos/actions.ts
+@@ -0,0 +1,43 @@
++"use server";
++
++import { createClient } from "@/lib/supabase/server";
++import { revalidatePath } from "next/cache";
++
++async function ctx() {
++  const supabase = createClient();
++  const {
++    data: { user },
++  } = await supabase.auth.getUser();
++  if (!user) throw new Error("No autenticado");
++  const { data: perfil } = await supabase.from("profiles").select("rol").eq("id", user.id).single();
++  return { supabase, user, rol: perfil?.rol as string };
++}
++
++export async function registrarMotivo(formData: FormData) {
++  const { supabase, user, rol } = await ctx();
++  if (!["planeacion", "logistica", "admin"].includes(rol)) throw new Error("No autorizado");
++
++  const bodegaRaw = formData.get("bodega_id") as string;
++  const kilosRaw = formData.get("kilos") as string;
++  const { error } = await supabase.from("motivos_no_despacho").insert({
++    fecha: (formData.get("fecha") as string) || new Date().toISOString().slice(0, 10),
++    bodega_id: bodegaRaw ? Number(bodegaRaw) : null,
++    ciudad_entrega: (formData.get("ciudad_entrega") as string) || null,
++    cliente: (formData.get("cliente") as string) || null,
++    motivo: String(formData.get("motivo")),
++    detalle: (formData.get("detalle") as string) || null,
++    kilos: kilosRaw ? Number(kilosRaw) : null,
++    registrado_por: user.id,
++  });
++  if (error) throw new Error(error.message);
++  revalidatePath("/dashboard/motivos");
++}
++
++export async function eliminarMotivo(formData: FormData) {
++  const { supabase, rol } = await ctx();
++  if (!["planeacion", "admin"].includes(rol)) throw new Error("No autorizado");
++  const id = Number(formData.get("id"));
++  const { error } = await supabase.from("motivos_no_despacho").delete().eq("id", id);
++  if (error) throw new Error(error.message);
++  revalidatePath("/dashboard/motivos");
++}
+diff --git a/src/app/(app)/dashboard/motivos/page.tsx b/src/app/(app)/dashboard/motivos/page.tsx
+new file mode 100644
+index 0000000..1266ddb
+--- /dev/null
++++ b/src/app/(app)/dashboard/motivos/page.tsx
+@@ -0,0 +1,158 @@
++import { createClient } from "@/lib/supabase/server";
++import { requireProfile } from "@/lib/auth";
++import type { Bodega } from "@/lib/types";
++import { Kpi, SectionCard } from "@/components/ui";
++import { BarrasBodegas } from "@/components/charts";
++import DashFiltros from "@/components/DashFiltros";
++import MotivoForm from "@/components/MotivoForm";
++import { eliminarMotivo } from "./actions";
++import { num, nf1 } from "@/lib/format";
++
++export const dynamic = "force-dynamic";
++
++export default async function MotivosPage({
++  searchParams,
++}: {
++  searchParams: { bodega?: string; anio?: string; mes?: string };
++}) {
++  const profile = await requireProfile();
++  const supabase = createClient();
++
++  const { data: bodegasData } = await supabase
++    .from("bodegas")
++    .select("*")
++    .eq("es_externa", true)
++    .order("nombre");
++  const bodegas = (bodegasData ?? []) as Bodega[];
++  const bodegaId = Number(searchParams.bodega) || null;
++
++  const anio = searchParams.anio ? Number(searchParams.anio) : null;
++  const mes = searchParams.mes ? Number(searchParams.mes) : null;
++  let desde: string | null = null;
++  let hasta: string | null = null;
++  if (anio) {
++    if (mes) {
++      const mm = String(mes).padStart(2, "0");
++      const ultimo = new Date(anio, mes, 0).getDate();
++      desde = `${anio}-${mm}-01`;
++      hasta = `${anio}-${mm}-${String(ultimo).padStart(2, "0")}`;
++    } else {
++      desde = `${anio}-01-01`;
++      hasta = `${anio}-12-31`;
++    }
++  }
++  const anioActual = new Date().getFullYear();
++  const anios = [anioActual, anioActual - 1];
++
++  let lista = supabase
++    .from("motivos_no_despacho")
++    .select("id, fecha, ciudad_entrega, cliente, motivo, detalle, kilos, bodega_id, bodegas(nombre)")
++    .order("fecha", { ascending: false })
++    .limit(500);
++  if (bodegaId) lista = lista.eq("bodega_id", bodegaId);
++  if (desde) lista = lista.gte("fecha", desde);
++  if (hasta) lista = lista.lte("fecha", hasta);
++
++  const [resumen, registros] = await Promise.all([
++    supabase.rpc("rpc_motivos_resumen", { p_bodega: bodegaId, p_desde: desde, p_hasta: hasta }),
++    lista,
++  ]);
++
++  if (resumen.error) {
++    return (
++      <SectionCard titulo="Pendiente de migración">
++        <p className="text-sm text-gray-600">
++          Ejecuta <code>2026-08_motivos.sql</code> en Supabase para habilitar este módulo.
++        </p>
++      </SectionCard>
++    );
++  }
++
++  const rows = (registros.data ?? []) as any[];
++  const res = (resumen.data ?? []) as any[];
++  const totalReg = res.reduce((a, r) => a + Number(r.n), 0);
++  const kilosTot = res.reduce((a, r) => a + Number(r.kilos), 0);
++  const principal = res[0];
++  const puedeRegistrar = ["planeacion", "logistica", "admin"].includes(profile.rol);
++  const puedeBorrar = ["planeacion", "admin"].includes(profile.rol);
++  const barras = res.map((r) => ({ nombre: r.motivo, valor: Number(r.n) }));
++
++  return (
++    <div className="space-y-6">
++      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
++        <p className="text-sm text-gray-500 max-w-2xl">
++          Motivos por los que <b>no</b> se despachó desde la bodega externa hacia la zona requerida. Mientras se
++          define la fuente automática, se registra manualmente. Motivos frecuentes: clientes que sí o sí salen de
++          Ibagué, y pedidos donde la bodega externa no tiene todo el producto.
++        </p>
++        <DashFiltros bodegas={bodegas} anios={anios} />
++      </div>
++
++      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
++        <Kpi titulo="Casos registrados" valor={num(totalReg)} />
++        <Kpi titulo="Motivo más frecuente" valor={principal ? `${num(principal.n)}` : "—"} sub={principal?.motivo ?? ""} color="text-rojo" />
++        <Kpi titulo="Kilos afectados" valor={nf1.format(kilosTot)} />
++      </div>
++
++      {puedeRegistrar && (
++        <SectionCard titulo="Registrar un nuevo motivo">
++          <MotivoForm bodegas={bodegas} />
++        </SectionCard>
++      )}
++
++      <SectionCard titulo="Casos por motivo" desc="Número de casos registrados por cada motivo de no despacho.">
++        {barras.length === 0 ? (
++          <p className="text-sm text-gray-500">Aún no hay motivos registrados.</p>
++        ) : (
++          <BarrasBodegas data={barras} color="#D40024" />
++        )}
++      </SectionCard>
++
++      <SectionCard titulo="Detalle de casos">
++        {rows.length === 0 ? (
++          <p className="text-sm text-gray-500">Sin registros para el filtro seleccionado.</p>
++        ) : (
++          <div className="overflow-auto max-h-[520px]">
++            <table className="w-full text-sm">
++              <thead className="text-left text-gray-500 border-b sticky top-0 bg-white">
++                <tr>
++                  <th className="py-2 px-2">Fecha</th>
++                  <th className="py-2 px-2">Bodega</th>
++                  <th className="py-2 px-2">Ciudad/zona</th>
++                  <th className="py-2 px-2">Cliente</th>
++                  <th className="py-2 px-2">Motivo</th>
++                  <th className="py-2 px-2">Detalle</th>
++                  <th className="py-2 px-2 text-right">Kilos</th>
++                  {puedeBorrar && <th className="py-2 px-2"></th>}
++                </tr>
++              </thead>
++              <tbody>
++                {rows.map((r) => (
++                  <tr key={r.id} className="border-b border-gray-50 hover:bg-gray-50">
++                    <td className="py-1.5 px-2">{String(r.fecha).slice(0, 10)}</td>
++                    <td className="py-1.5 px-2">{r.bodegas?.nombre ?? "—"}</td>
++                    <td className="py-1.5 px-2">{r.ciudad_entrega ?? "—"}</td>
++                    <td className="py-1.5 px-2">{r.cliente ?? "—"}</td>
++                    <td className="py-1.5 px-2">
++                      <span className="badge bg-rojo/10 text-rojo">{r.motivo}</span>
++                    </td>
++                    <td className="py-1.5 px-2 text-gray-600 max-w-[220px]">{r.detalle ?? ""}</td>
++                    <td className="py-1.5 px-2 text-right">{r.kilos != null ? nf1.format(Number(r.kilos)) : "—"}</td>
++                    {puedeBorrar && (
++                      <td className="py-1.5 px-2 text-right">
++                        <form action={eliminarMotivo}>
++                          <input type="hidden" name="id" value={r.id} />
++                          <button className="text-xs text-red-500 hover:underline">Eliminar</button>
++                        </form>
++                      </td>
++                    )}
++                  </tr>
++                ))}
++              </tbody>
++            </table>
++          </div>
++        )}
++      </SectionCard>
++    </div>
++  );
++}
+diff --git a/src/components/DashboardTabs.tsx b/src/components/DashboardTabs.tsx
+index 30bad09..04c03b3 100644
+--- a/src/components/DashboardTabs.tsx
++++ b/src/components/DashboardTabs.tsx
+@@ -31,11 +31,21 @@ function IconSalidas({ className = "" }: { className?: string }) {
+     </svg>
+   );
+ }
++function IconMotivos({ className = "" }: { className?: string }) {
++  return (
++    <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
++      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
++      <line x1="12" y1="9" x2="12" y2="13" />
++      <line x1="12" y1="17" x2="12.01" y2="17" />
++    </svg>
++  );
++}
+ 
+ const TABS = [
+   { href: "/dashboard", label: "Resumen gerencial", Icon: IconResumen },
+   { href: "/dashboard/zonas", label: "Zonas de despacho", Icon: IconZonas },
+   { href: "/dashboard/salidas", label: "% Salidas (kg)", Icon: IconSalidas },
++  { href: "/dashboard/motivos", label: "Motivos de no despacho", Icon: IconMotivos },
+ ];
+ 
+ export default function DashboardTabs() {
+diff --git a/src/components/MotivoForm.tsx b/src/components/MotivoForm.tsx
+new file mode 100644
+index 0000000..c75e363
+--- /dev/null
++++ b/src/components/MotivoForm.tsx
+@@ -0,0 +1,70 @@
++"use client";
++
++import { useRef } from "react";
++import type { Bodega } from "@/lib/types";
++import { registrarMotivo } from "@/app/(app)/dashboard/motivos/actions";
++
++export const MOTIVOS = [
++  "Cliente exclusivo de Ibagué",
++  "Producto incompleto en bodega externa",
++  "Otro",
++];
++
++export default function MotivoForm({ bodegas }: { bodegas: Bodega[] }) {
++  const ref = useRef<HTMLFormElement>(null);
++  const hoy = new Date().toISOString().slice(0, 10);
++
++  async function action(formData: FormData) {
++    await registrarMotivo(formData);
++    ref.current?.reset();
++  }
++
++  return (
++    <form ref={ref} action={action} className="grid md:grid-cols-3 gap-3">
++      <div>
++        <label className="label">Fecha</label>
++        <input type="date" name="fecha" defaultValue={hoy} className="input" required />
++      </div>
++      <div>
++        <label className="label">Bodega externa</label>
++        <select name="bodega_id" className="input" defaultValue="">
++          <option value="">— Selecciona —</option>
++          {bodegas.map((b) => (
++            <option key={b.id} value={b.id}>
++              {b.nombre}
++            </option>
++          ))}
++        </select>
++      </div>
++      <div>
++        <label className="label">Ciudad / zona requerida</label>
++        <input name="ciudad_entrega" className="input" placeholder="Ej: Palmira" />
++      </div>
++      <div>
++        <label className="label">Motivo</label>
++        <select name="motivo" className="input" defaultValue={MOTIVOS[0]} required>
++          {MOTIVOS.map((m) => (
++            <option key={m} value={m}>
++              {m}
++            </option>
++          ))}
++        </select>
++      </div>
++      <div>
++        <label className="label">Cliente (opcional)</label>
++        <input name="cliente" className="input" />
++      </div>
++      <div>
++        <label className="label">Kilos afectados (opcional)</label>
++        <input name="kilos" type="number" step="any" min="0" className="input" />
++      </div>
++      <div className="md:col-span-3">
++        <label className="label">Detalle (opcional)</label>
++        <input name="detalle" className="input" placeholder="Descripción del caso…" />
++      </div>
++      <div className="md:col-span-3 text-right">
++        <button className="btn-primary">Registrar motivo</button>
++      </div>
++    </form>
++  );
++}
+diff --git a/supabase/migrations/2026-08_motivos.sql b/supabase/migrations/2026-08_motivos.sql
+new file mode 100644
+index 0000000..a13e59c
+--- /dev/null
++++ b/supabase/migrations/2026-08_motivos.sql
+@@ -0,0 +1,50 @@
++-- =============================================================================
++--  MIGRACIÓN — Motivos de no despacho desde bodega externa (registro manual).
++--  Ejecuta en el SQL Editor. Idempotente.
++-- =============================================================================
++
++create table if not exists motivos_no_despacho (
++  id             bigserial primary key,
++  fecha          date not null default current_date,
++  bodega_id      bigint references bodegas(id),
++  ciudad_entrega text,                 -- zona/ciudad requerida
++  cliente        text,
++  motivo         text not null,        -- categoría del motivo
++  detalle        text,                 -- descripción libre
++  kilos          numeric,              -- impacto aproximado (opcional)
++  registrado_por uuid,
++  created_at     timestamptz default now()
++);
++create index if not exists idx_mnd_fecha on motivos_no_despacho(fecha);
++create index if not exists idx_mnd_bodega on motivos_no_despacho(bodega_id);
++create index if not exists idx_mnd_motivo on motivos_no_despacho(motivo);
++
++alter table motivos_no_despacho enable row level security;
++
++drop policy if exists p_mnd_read on motivos_no_despacho;
++create policy p_mnd_read on motivos_no_despacho for select using (auth.role() = 'authenticated');
++
++drop policy if exists p_mnd_insert on motivos_no_despacho;
++create policy p_mnd_insert on motivos_no_despacho for insert
++  with check (auth_rol() in ('planeacion','logistica','admin'));
++
++drop policy if exists p_mnd_delete on motivos_no_despacho;
++create policy p_mnd_delete on motivos_no_despacho for delete
++  using (auth_rol() in ('planeacion','admin'));
++
++-- Resumen por motivo (conteo y kilos), filtrable por bodega y rango de fechas.
++create or replace function rpc_motivos_resumen(
++  p_bodega bigint default null, p_desde date default null, p_hasta date default null
++) returns table (motivo text, n numeric, kilos numeric)
++language sql stable as $$
++  select motivo, count(*)::numeric, coalesce(sum(kilos),0)::numeric
++  from motivos_no_despacho
++  where (p_bodega is null or bodega_id = p_bodega)
++    and (p_desde is null or fecha >= p_desde)
++    and (p_hasta is null or fecha <= p_hasta)
++  group by motivo order by count(*) desc;
++$$;
++
++-- =============================================================================
++--  FIN
++-- =============================================================================
+-- 
+2.43.0
+

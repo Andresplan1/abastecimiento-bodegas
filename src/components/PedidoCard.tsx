@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ESTADOS } from "@/lib/types";
 import type { EstadoAsignacion, Rol } from "@/lib/types";
 import { num, nf1 } from "@/lib/format";
+import { imprimirResumenEnvio } from "@/lib/print-resumen";
 import {
   cargarTraslado,
   revisarTrasladoEnSheet,
@@ -141,48 +142,56 @@ export default function PedidoCard({
       )}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" onClick={() => setAbierto(true)} className="btn-ghost text-xs">
-          Ver detalle del pedido
+        <button type="button" onClick={() => setAbierto(true)} className="btn-ghost">
+          Ver productos
         </button>
 
         {/* --- ABASTECER: pasos del flujo --- */}
         {!dev && g.estado === "pendiente_aprobacion" && (
-          <span className="text-xs text-amber-700 self-center">⏳ Esperando aprobación del jefe de bodega (por correo).</span>
+          <span className="text-base text-amber-700 self-center font-medium">
+            ⏳ Esperando que el jefe de bodega apruebe (le llegó un correo).
+          </span>
         )}
 
         {!dev && g.estado === "aprobado" && esLogistica && (
-          <form action={cargarTraslado} className="w-full mt-1 bg-emerald-50 border border-emerald-100 rounded-lg p-3 space-y-2">
+          <form action={cargarTraslado} className="w-full mt-1 bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-4 space-y-3">
             <Hidden />
-            <p className="text-xs font-semibold text-emerald-800">Realiza el traslado y súbelo aquí:</p>
-            <input
-              name="trn"
-              placeholder="Número TRN (ej. TRN-0036871)"
-              required
-              className="w-full text-sm border border-gray-300 rounded-md px-3 py-2"
-            />
-            <input
-              name="archivo"
-              type="file"
-              accept="application/pdf,image/*"
-              className="w-full text-xs"
-            />
-            <button className="btn-primary text-xs">Cargar traslado</button>
+            <p className="text-base font-bold text-emerald-800">Paso a seguir: realiza el traslado y súbelo aquí</p>
+            <div>
+              <label className="label text-emerald-900">1. Escribe el número TRN del traslado</label>
+              <input
+                name="trn"
+                placeholder="Ej.: TRN-0036871"
+                required
+                className="input"
+              />
+            </div>
+            <div>
+              <label className="label text-emerald-900">2. Adjunta el PDF del traslado</label>
+              <input
+                name="archivo"
+                type="file"
+                accept="application/pdf,image/*"
+                className="w-full text-base file:mr-3 file:rounded-lg file:border-0 file:bg-brand file:text-white file:px-4 file:py-2 file:font-semibold"
+              />
+            </div>
+            <button className="btn-primary-lg">Cargar traslado ✓</button>
           </form>
         )}
         {!dev && g.estado === "aprobado" && !esLogistica && (
-          <span className="text-xs text-emerald-700 self-center">✅ Aprobado. Logística realizará el traslado.</span>
+          <span className="text-base text-emerald-700 self-center font-medium">✅ Aprobado. Logística realizará el traslado.</span>
         )}
 
         {!dev && g.estado === "traslado_cargado" && (
           <>
             <form action={revisarTrasladoEnSheet}>
               <Hidden />
-              <button className="btn-primary text-xs">Revisar despacho en el Sheet</button>
+              <button className="btn-primary">Revisar si ya se despachó</button>
             </form>
             {esLogistica && (
               <form action={confirmarDespachoManual}>
                 <Hidden />
-                <button className="btn-ghost text-xs">Marcar despachado (manual)</button>
+                <button className="btn-ghost">Ya se despachó (marcar a mano)</button>
               </form>
             )}
           </>
@@ -192,12 +201,12 @@ export default function PedidoCard({
           <>
             <form action={revisarTrasladoEnSheet}>
               <Hidden />
-              <button className="btn-primary text-xs">Revisar entrega en el Sheet</button>
+              <button className="btn-primary">Revisar si ya llegó</button>
             </form>
             {esLogistica && (
               <form action={confirmarEntregaManual}>
                 <Hidden />
-                <button className="btn-ghost text-xs">Confirmar entrega (manual)</button>
+                <button className="btn-ghost">Ya llegó (marcar a mano)</button>
               </form>
             )}
           </>
@@ -206,37 +215,37 @@ export default function PedidoCard({
         {!dev && g.estado === "recibido" && esPlaneacion && (
           <form action={liberar}>
             <Hidden />
-            <button className="btn-primary text-xs">Liberar producto</button>
+            <button className="btn-primary-lg">Liberar producto (queda disponible)</button>
           </form>
         )}
         {!dev && g.estado === "recibido" && !esPlaneacion && (
-          <span className="text-xs text-indigo-700 self-center">📦 Entregado. Planeación liberará el producto.</span>
+          <span className="text-base text-indigo-700 self-center font-medium">📦 Ya llegó. Planeación lo liberará.</span>
         )}
 
         {/* --- DEVOLVER: flujo existente --- */}
         {dev && esLogistica && g.estado === "asignado" && (
           <form action={marcarDespachado}>
             <Hidden />
-            <button className="btn-primary text-xs">Marcar recogido</button>
+            <button className="btn-primary">Marcar recogido</button>
           </form>
         )}
         {dev && ["logistica", "planeacion", "admin"].includes(rol) && g.estado === "en_transito" && (
           <form action={confirmarRecepcion}>
             <Hidden />
-            <button className="btn-primary text-xs">Confirmar recepción en planta</button>
+            <button className="btn-primary">Confirmar recepción en planta</button>
           </form>
         )}
         {dev && ["logistica", "planeacion", "admin"].includes(rol) && g.estado === "recibido" && (
           <form action={liberar}>
             <Hidden />
-            <button className="btn-primary text-xs">Cerrar devolución</button>
+            <button className="btn-primary">Cerrar devolución</button>
           </form>
         )}
 
         {/* Cierre */}
         {g.estado === "liberado" && (
-          <span className="text-xs text-green-600 self-center">
-            {dev ? "✓ Devolución recibida en planta" : "✓ Producto disponible en bodega"}
+          <span className="text-base text-green-700 self-center font-semibold">
+            {dev ? "✓ Devolución recibida en planta" : "✓ Producto disponible en la bodega"}
           </span>
         )}
 
@@ -244,7 +253,7 @@ export default function PedidoCard({
           <form action={eliminarPedido} className="ml-auto">
             <Hidden />
             <button
-              className="btn text-xs border border-red-200 text-red-600 hover:bg-red-50"
+              className="btn border-2 border-red-200 text-red-600 hover:bg-red-50"
               onClick={(e) => {
                 if (!confirm(`¿Eliminar este pedido de ${g.bodega} (${g.periodo.slice(0, 7)})? No se puede deshacer.`))
                   e.preventDefault();
@@ -257,56 +266,101 @@ export default function PedidoCard({
       </div>
 
       {abierto && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-start md:items-center justify-center p-4 overflow-auto no-print">
-          <div className="bg-white rounded-xl w-full max-w-2xl my-8 shadow-xl">
-            <div className="printable">
-              <div className="p-5 border-b">
-                <h3 className="text-lg font-bold text-gray-800">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4 no-print"
+          onClick={() => setAbierto(false)}
+        >
+          <div
+            className="bg-white w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[92vh] sm:max-h-[85vh] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Encabezado fijo */}
+            <div className="flex-none px-5 py-4 bg-brand text-white flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-xl font-bold">
                   {dev ? "Devolución" : "Pedido"} · {g.bodega}
                 </h3>
-                <p className="text-sm text-gray-500">
-                  {g.ciudad} · Periodo {g.periodo.slice(0, 7)} · {est.label}
+                <p className="text-sm text-white/80">
+                  {g.ciudad} · {g.periodo.slice(0, 7)} · {est.label}
                   {g.trn ? ` · TRN ${g.trn}` : ""}
                 </p>
               </div>
-              <div className="p-5">
-                <table className="w-full text-sm">
-                  <thead className="text-left text-gray-500 border-b">
-                    <tr>
-                      <th className="py-2">SKU</th>
-                      <th className="py-2">Producto</th>
-                      <th className="py-2 text-right">Cantidad</th>
-                      <th className="py-2 text-right">Kilos</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {g.lineas.map((l) => (
-                      <tr key={l.articulo} className="border-b border-gray-100">
-                        <td className="py-1.5 font-mono text-xs">{l.articulo}</td>
-                        <td className="py-1.5">{l.descripcion}</td>
-                        <td className="py-1.5 text-right">{num(l.cantidad)}</td>
-                        <td className="py-1.5 text-right">{l.kg > 0 ? nf1.format(l.kg) : "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot className="font-semibold">
-                    <tr className="border-t-2">
-                      <td className="py-2" colSpan={2}>
-                        Total ({g.lineas.length} SKU)
-                      </td>
-                      <td className="py-2 text-right">{num(g.totalCantidad)}</td>
-                      <td className="py-2 text-right text-brand">{nf1.format(g.totalKilos)} kg</td>
-                    </tr>
-                  </tfoot>
-                </table>
+              <button
+                type="button"
+                onClick={() => setAbierto(false)}
+                aria-label="Cerrar"
+                className="flex-none w-10 h-10 grid place-items-center rounded-full hover:bg-white/15 text-2xl leading-none"
+              >
+                ×
+              </button>
+            </div>
+
+            {/* Totales destacados */}
+            <div className="flex-none grid grid-cols-3 divide-x divide-gray-100 border-b bg-gray-50 text-center">
+              <div className="py-3">
+                <p className="text-xs text-gray-500">Productos</p>
+                <p className="text-xl font-bold text-gray-800">{g.lineas.length}</p>
+              </div>
+              <div className="py-3">
+                <p className="text-xs text-gray-500">Unidades</p>
+                <p className="text-xl font-bold text-gray-800">{num(g.totalCantidad)}</p>
+              </div>
+              <div className="py-3">
+                <p className="text-xs text-gray-500">Kilos</p>
+                <p className="text-xl font-bold text-brand">{nf1.format(g.totalKilos)}</p>
               </div>
             </div>
-            <div className="p-4 border-t flex justify-end gap-2 no-print">
-              <button type="button" onClick={() => setAbierto(false)} className="btn-ghost">
+
+            {/* Lista (única parte con scroll) */}
+            <div className="flex-1 overflow-y-auto printable">
+              <table className="w-full text-base">
+                <thead className="sticky top-0 bg-white shadow-sm">
+                  <tr className="text-left text-gray-500 text-sm">
+                    <th className="py-3 px-4 font-semibold">Producto</th>
+                    <th className="py-3 px-3 font-semibold text-right whitespace-nowrap">Cantidad</th>
+                    <th className="py-3 px-4 font-semibold text-right whitespace-nowrap">Kilos</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {g.lineas.map((l, i) => (
+                    <tr key={l.articulo} className={i % 2 ? "bg-gray-50/60" : ""}>
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-gray-800 leading-snug">{l.descripcion}</div>
+                        <div className="text-xs text-gray-400 font-mono">{l.articulo}</div>
+                      </td>
+                      <td className="py-3 px-3 text-right font-semibold whitespace-nowrap">{num(l.cantidad)}</td>
+                      <td className="py-3 px-4 text-right text-gray-600 whitespace-nowrap">
+                        {l.kg > 0 ? nf1.format(l.kg) : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Botones fijos abajo */}
+            <div className="flex-none px-4 py-3 border-t bg-white flex flex-col sm:flex-row sm:justify-end gap-2 no-print">
+              <button type="button" onClick={() => setAbierto(false)} className="btn-ghost w-full sm:w-auto">
                 Cerrar
               </button>
-              <button type="button" onClick={() => window.print()} className="btn-primary">
-                Imprimir / PDF
+              <button
+                type="button"
+                onClick={() =>
+                  imprimirResumenEnvio({
+                    bodega: g.bodega,
+                    periodo: g.periodo,
+                    trn: g.trn,
+                    lineas: g.lineas.map((l) => ({
+                      articulo: l.articulo,
+                      descripcion: l.descripcion,
+                      cantidad: l.cantidad,
+                      kg: l.kg,
+                    })),
+                  })
+                }
+                className="btn-primary w-full sm:w-auto"
+              >
+                Descargar PDF
               </button>
             </div>
           </div>

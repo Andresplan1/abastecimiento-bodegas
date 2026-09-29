@@ -2,7 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/server";
 import {
-  notificarComerciales,
+  notificarInformados,
   notificarSolicitudTraslado,
   notificarRechazoPlaneacion,
 } from "@/lib/notificaciones";
@@ -66,8 +66,8 @@ export async function aprobarPorToken(formData: FormData) {
     })
     .eq("id", ped.id);
 
-  // Avisos: comerciales de la zona + solicitud de traslado a logística.
-  await notificarComerciales(ped.periodo, ped.bodega_id, undefined);
+  // Avisos: informados (comerciales y demás) + solicitud de traslado a logística.
+  await notificarInformados(ped.periodo, ped.bodega_id, "aprobado", undefined);
   await notificarSolicitudTraslado(ped.periodo, ped.bodega_id, undefined);
 
   redirect(`/aprobar/${token}`);

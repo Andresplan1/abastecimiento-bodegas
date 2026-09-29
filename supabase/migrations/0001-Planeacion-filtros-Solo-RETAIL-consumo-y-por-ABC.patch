@@ -1,0 +1,253 @@
+From 9b6b22819c9c2ef8bb46287d9631c610e79b1217 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Sep 2026 15:17:51 +0000
+Subject: [PATCH] Planeacion: filtros Solo RETAIL (consumo) y por ABC
+
+- ventas_detalle.cantidad_retail (parte RETAIL de la cantidad), llenada por el
+  sync leyendo la columna UNIDAD DE NEGOCIO. Grano sin cambios (no afecta ABC/EOQ).
+- rpc_planeacion_tabla gana p_solo_retail: consumo desde cantidad_retail cuando
+  se activa 'Solo RETAIL' (migracion 2026-09_retail_filtro.sql).
+- UI: checkbox 'Solo RETAIL' (via URL ?retail=1) y dropdown de filtro por ABC
+  (A/B/C/D/E) en la barra de filtros de la tabla.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012jqhXJ3B2mJkYf5AGjNtB3
+---
+ src/app/(app)/planeacion/page.tsx             |  8 +--
+ src/components/PlaneacionTablaForm.tsx        | 41 +++++++++++++-
+ src/lib/sync-inventario.ts                    |  7 ++-
+ supabase/migrations/2026-09_retail_filtro.sql | 54 +++++++++++++++++++
+ 4 files changed, 104 insertions(+), 6 deletions(-)
+ create mode 100644 supabase/migrations/2026-09_retail_filtro.sql
+
+diff --git a/src/app/(app)/planeacion/page.tsx b/src/app/(app)/planeacion/page.tsx
+index 41af77f..7ca581b 100644
+--- a/src/app/(app)/planeacion/page.tsx
++++ b/src/app/(app)/planeacion/page.tsx
+@@ -14,7 +14,7 @@ function periodoDefault() {
+ export default async function PlaneacionPage({
+   searchParams,
+ }: {
+-  searchParams: { bodega?: string; periodo?: string };
++  searchParams: { bodega?: string; periodo?: string; retail?: string };
+ }) {
+   const supabase = createClient();
+ 
+@@ -26,9 +26,10 @@ export default async function PlaneacionPage({
+   const bodegas = (bodegasData ?? []) as Bodega[];
+   const bodegaId = Number(searchParams.bodega) || bodegas[0]?.id;
+   const periodo = searchParams.periodo || periodoDefault();
++  const soloRetail = searchParams.retail === "1";
+ 
+   const [tabla, asig, abc] = await Promise.all([
+-    supabase.rpc("rpc_planeacion_tabla", { p_bodega: bodegaId, p_meses: 12 }),
++    supabase.rpc("rpc_planeacion_tabla", { p_bodega: bodegaId, p_meses: 12, p_solo_retail: soloRetail }),
+     supabase
+       .from("asignaciones")
+       .select("articulo, cantidad_asignada")
+@@ -80,11 +81,12 @@ export default async function PlaneacionPage({
+             <p className="text-sm text-gray-500">No hay datos para esta bodega.</p>
+           ) : (
+             <PlaneacionTablaForm
+-              key={`${bodegaId}-${periodo}`}
++              key={`${bodegaId}-${periodo}-${soloRetail}`}
+               filas={filas}
+               periodo={periodo}
+               bodegaId={bodegaId}
+               bodegaNombre={bodegaSel?.nombre ?? ""}
++              soloRetail={soloRetail}
+             />
+           )}
+         </SectionCard>
+diff --git a/src/components/PlaneacionTablaForm.tsx b/src/components/PlaneacionTablaForm.tsx
+index d327038..9dcbc11 100644
+--- a/src/components/PlaneacionTablaForm.tsx
++++ b/src/components/PlaneacionTablaForm.tsx
+@@ -1,6 +1,7 @@
+ "use client";
+ 
+ import { useMemo, useState } from "react";
++import { useRouter, usePathname, useSearchParams } from "next/navigation";
+ import { num, nf1, kilos, KG_POR_GALON } from "@/lib/format";
+ import { ABC_COLORS } from "@/lib/abc";
+ import { guardarBorrador, enviarALogistica } from "@/app/(app)/planeacion/actions";
+@@ -49,25 +50,43 @@ function valorInicial(f: FilaPlan): number {
+   return Math.min(base, maxEnviar30(f));
+ }
+ 
++// ABC-Tendencia efectiva: sin consumo registrado (o clase E) => "E-".
++function abcDe(f: FilaPlan): string {
++  return f.abc && f.abc.charAt(0) !== "E" ? f.abc : "E-";
++}
++
+ export default function PlaneacionTablaForm({
+   filas,
+   periodo,
+   bodegaId,
+   bodegaNombre = "",
++  soloRetail = false,
+ }: {
+   filas: FilaPlan[];
+   periodo: string;
+   bodegaId: number;
+   bodegaNombre?: string;
++  soloRetail?: boolean;
+ }) {
++  const router = useRouter();
++  const pathname = usePathname();
++  const searchParams = useSearchParams();
+   const [q, setQ] = useState("");
+   const [verResumen, setVerResumen] = useState(false);
++  const [abcLetra, setAbcLetra] = useState("todos");
+   const [cant, setCant] = useState<Record<string, number>>(() => {
+     const o: Record<string, number> = {};
+     filas.forEach((f) => (o[f.articulo] = valorInicial(f)));
+     return o;
+   });
+ 
++  function toggleRetail(on: boolean) {
++    const p = new URLSearchParams(searchParams.toString());
++    if (on) p.set("retail", "1");
++    else p.delete("retail");
++    router.push(`${pathname}?${p.toString()}`);
++  }
++
+   const [diasPreset, setDiasPreset] = useState("todos");
+   const [diasMin, setDiasMin] = useState("");
+   const [diasMax, setDiasMax] = useState("");
+@@ -88,10 +107,13 @@ export default function PlaneacionTablaForm({
+     return true;
+   };
+ 
++  const pasaAbc = (r: FilaPlan) => abcLetra === "todos" || abcDe(r).charAt(0) === abcLetra;
++
+   const matches = (r: FilaPlan) =>
+     (r.articulo.toLowerCase().includes(q.toLowerCase()) ||
+       (r.descripcion ?? "").toLowerCase().includes(q.toLowerCase())) &&
+-    pasaDias(r);
++    pasaDias(r) &&
++    pasaAbc(r);
+ 
+   const visibles = filas.filter(matches).length;
+ 
+@@ -190,6 +212,21 @@ export default function PlaneacionTablaForm({
+             Limpiar
+           </button>
+         )}
++        <span className="text-gray-300">|</span>
++        <span className="text-gray-500 font-medium">ABC:</span>
++        <select className="input !py-1 !px-2 !w-auto" value={abcLetra} onChange={(e) => setAbcLetra(e.target.value)}>
++          <option value="todos">Todos</option>
++          <option value="A">A (alta rotación)</option>
++          <option value="B">B</option>
++          <option value="C">C</option>
++          <option value="D">D</option>
++          <option value="E">E (sin rotación)</option>
++        </select>
++        <span className="text-gray-300">|</span>
++        <label className="flex items-center gap-1.5 cursor-pointer select-none">
++          <input type="checkbox" checked={soloRetail} onChange={(e) => toggleRetail(e.target.checked)} />
++          <span className="text-gray-600 font-medium">Solo RETAIL</span>
++        </label>
+         <span className="text-gray-400 ml-auto">{visibles} de {filas.length} productos</span>
+       </div>
+ 
+@@ -238,7 +275,7 @@ export default function PlaneacionTablaForm({
+                   <td className="py-1.5 px-3 text-center">
+                     {(() => {
+                       // Sin consumo registrado (sin ABC, o clase E) => E-.
+-                      const abcTend = r.abc && r.abc.charAt(0) !== "E" ? r.abc : "E-";
++                      const abcTend = abcDe(r);
+                       return (
+                         <span
+                           className="inline-block rounded px-1.5 py-0.5 text-[11px] font-bold text-white"
+diff --git a/src/lib/sync-inventario.ts b/src/lib/sync-inventario.ts
+index 986739f..4dc2c3b 100644
+--- a/src/lib/sync-inventario.ts
++++ b/src/lib/sync-inventario.ts
+@@ -484,6 +484,7 @@ export async function sincronizarVentas(): Promise<SyncResult> {
+       "DESCRIPCION": "DESCRIPCION",
+       "CANTIDAD PEDIDA": "CANTIDAD",
+       "GALONES": "GALONES",
++      "UNIDAD DE NEGOCIO": "UNIDAD",
+     };
+     function detectar(values: any[]): Record<string, number> | null {
+       const map: Record<string, number> = {};
+@@ -531,9 +532,13 @@ export async function sincronizarVentas(): Promise<SyncResult> {
+           descripcion: localCol.DESCRIPCION ? celTexto(values[localCol.DESCRIPCION]).trim() : "",
+           zona: localCol.ZONA ? celTexto(values[localCol.ZONA]).trim() : "",
+           cantidad: 0,
++          cantidad_retail: 0,
+           galones: 0,
+         };
+-        cur.cantidad += nnum(values[localCol.CANTIDAD]);
++        const cant = nnum(values[localCol.CANTIDAD]);
++        const unidad = localCol.UNIDAD ? celTexto(values[localCol.UNIDAD]).toUpperCase() : "";
++        cur.cantidad += cant;
++        if (unidad.includes("RETAIL")) cur.cantidad_retail += cant;
+         cur.galones += localCol.GALONES ? nnum(values[localCol.GALONES]) : 0;
+         agg.set(key, cur);
+       }
+diff --git a/supabase/migrations/2026-09_retail_filtro.sql b/supabase/migrations/2026-09_retail_filtro.sql
+new file mode 100644
+index 0000000..9ec92c1
+--- /dev/null
++++ b/supabase/migrations/2026-09_retail_filtro.sql
+@@ -0,0 +1,54 @@
++-- =============================================================================
++--  MIGRACIÓN — Filtro "Solo RETAIL" en el consumo de Planeación.
++--  Agrega ventas_detalle.cantidad_retail (parte RETAIL de la cantidad) y un
++--  parámetro p_solo_retail a rpc_planeacion_tabla. Requiere re-sincronizar
++--  ventas para llenar cantidad_retail. Ejecuta en el SQL Editor. Idempotente.
++-- =============================================================================
++
++alter table ventas_detalle add column if not exists cantidad_retail numeric default 0;
++
++create or replace function rpc_planeacion_tabla(
++  p_bodega bigint, p_meses int default 12, p_solo_retail boolean default false
++)
++returns table (articulo text, descripcion text, inv_satelite numeric, inv_principal_disp numeric,
++               consumo_mes_zona numeric, galones_por_unidad numeric, sugerido numeric)
++language sql stable as $$
++  with win as (
++    select periodo from ventas_detalle group by periodo order by periodo desc limit 10
++  ),
++  nwin as (select greatest(count(*), 1)::numeric as n from win),
++  cod as (select codigo from bodegas where id = p_bodega),
++  consumo as (
++    select vd.articulo,
++      sum(case when p_solo_retail then coalesce(vd.cantidad_retail,0) else vd.cantidad end)
++        / (select n from nwin) as consumo_mes
++    from ventas_detalle vd
++    join win w on w.periodo = vd.periodo
++    where vd.codigo = (select codigo from cod)
++    group by vd.articulo
++  ),
++  inv_sat as (
++    select articulo, sum(cantidad_inventario) as cant from inventario
++    where bodega_id = p_bodega and fecha_snapshot = (select max(fecha_snapshot) from inventario)
++    group by articulo
++  ),
++  base as (
++    select articulo from consumo
++    union select articulo from inv_sat
++    union select articulo from proyeccion where bodega_id = p_bodega
++  )
++  select b.articulo, pr.descripcion,
++    coalesce(isat.cant, 0)::numeric, coalesce(ip.cantidad_disponible, 0)::numeric,
++    coalesce(cs.consumo_mes, 0)::numeric, coalesce(pr.galones_por_unidad, 0)::numeric,
++    greatest(0, ceil((coalesce(cs.consumo_mes, 0) / 30.0) * 15) - coalesce(isat.cant, 0))::numeric as sugerido
++  from base b
++  left join productos pr on pr.articulo = b.articulo
++  left join inv_sat isat on isat.articulo = b.articulo
++  left join inventario_principal ip on ip.articulo = b.articulo
++  left join consumo cs on cs.articulo = b.articulo
++  order by coalesce(cs.consumo_mes, 0) desc, b.articulo;
++$$;
++
++-- =============================================================================
++--  FIN
++-- =============================================================================
+-- 
+2.43.0
+

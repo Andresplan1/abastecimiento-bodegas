@@ -1,0 +1,73 @@
+From b14486b152d17252f6f33ad572b91f729b45f32e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Sep 2026 13:40:52 +0000
+Subject: [PATCH] Planeacion: calcular la sugerencia (15 dias) en el front, no
+ depender de la migracion
+
+El sugerido a 15 dias se calcula ahora en la tabla desde consumo e inventario
+satelite (no desde el RPC), asi funciona aunque no se haya corrido la migracion.
+Sin consumo -> 0. Se agrega key por bodega+periodo para recomputar al cambiar.
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012jqhXJ3B2mJkYf5AGjNtB3
+---
+ src/app/(app)/planeacion/page.tsx      |  1 +
+ src/components/PlaneacionTablaForm.tsx | 16 ++++++++++++++--
+ 2 files changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/src/app/(app)/planeacion/page.tsx b/src/app/(app)/planeacion/page.tsx
+index a16ea43..57930d5 100644
+--- a/src/app/(app)/planeacion/page.tsx
++++ b/src/app/(app)/planeacion/page.tsx
+@@ -75,6 +75,7 @@ export default async function PlaneacionPage({
+             <p className="text-sm text-gray-500">No hay datos para esta bodega.</p>
+           ) : (
+             <PlaneacionTablaForm
++              key={`${bodegaId}-${periodo}`}
+               filas={filas}
+               periodo={periodo}
+               bodegaId={bodegaId}
+diff --git a/src/components/PlaneacionTablaForm.tsx b/src/components/PlaneacionTablaForm.tsx
+index 451d145..8d2a1f4 100644
+--- a/src/components/PlaneacionTablaForm.tsx
++++ b/src/components/PlaneacionTablaForm.tsx
+@@ -15,6 +15,18 @@ export interface FilaPlan {
+   asignada_actual: number | null;
+ }
+ 
++// Días objetivo de cobertura para la sugerencia.
++const DIAS_OBJETIVO = 15;
++
++// Cantidad sugerida = lo que falta para cubrir DIAS_OBJETIVO días de consumo.
++// Si no hay consumo, no sugiere (0).
++function sugerir(f: FilaPlan): number {
++  const consumo = Number(f.consumo_mes_zona) || 0;
++  if (consumo <= 0) return 0;
++  const objetivo = Math.ceil((consumo / 30) * DIAS_OBJETIVO);
++  return Math.max(0, objetivo - (Number(f.inv_satelite) || 0));
++}
++
+ export default function PlaneacionTablaForm({
+   filas,
+   periodo,
+@@ -30,7 +42,7 @@ export default function PlaneacionTablaForm({
+   const [verResumen, setVerResumen] = useState(false);
+   const [cant, setCant] = useState<Record<string, number>>(() => {
+     const o: Record<string, number> = {};
+-    filas.forEach((f) => (o[f.articulo] = f.asignada_actual ?? Math.round(f.sugerido) ?? 0));
++    filas.forEach((f) => (o[f.articulo] = f.asignada_actual ?? sugerir(f)));
+     return o;
+   });
+ 
+@@ -214,7 +226,7 @@ export default function PlaneacionTablaForm({
+                     {diasEnvio === null ? "—" : nf1.format(diasEnvio)}
+                   </td>
+                   <td className="py-1.5 px-3 text-right">
+-                    <input type="hidden" name={`sug::${r.articulo}`} value={Math.round(r.sugerido) || 0} />
++                    <input type="hidden" name={`sug::${r.articulo}`} value={sugerir(r)} />
+                     <input
+                       name={`art::${r.articulo}`}
+                       type="number"
+-- 
+2.43.0
+

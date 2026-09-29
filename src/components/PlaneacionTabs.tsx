@@ -5,8 +5,6 @@ import { usePathname } from "next/navigation";
 
 const TABS = [
   { href: "/planeacion", label: "Abastecimiento" },
-  { href: "/planeacion/origen", label: "Origen: satélite vs Ibagué" },
-  { href: "/planeacion/traslados", label: "Progreso de traslados" },
   { href: "/planeacion/devolver", label: "Devolver (baja rotación)" },
   { href: "/planeacion/clientes", label: "Clientes exclusivos Ibagué" },
   { href: "/planeacion/eoq", label: "Modelo EOQ" },
@@ -23,7 +21,7 @@ export default function PlaneacionTabs() {
             <Link
               key={t.href}
               href={t.href}
-              className={`px-4 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap ${
+              className={`px-4 py-3 text-base font-semibold border-b-2 whitespace-nowrap ${
                 active
                   ? "border-brand text-brand"
                   : "border-transparent text-gray-500 hover:text-gray-700"

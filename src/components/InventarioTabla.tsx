@@ -49,7 +49,7 @@ export default function InventarioTabla({
           <thead className="text-left text-gray-500 border-b sticky top-0 bg-gray-50 z-10">
             <tr>
               <th className="py-2 px-3">Producto</th>
-              <th className="py-2 px-3 text-right">Inventario</th>
+              <th className="py-2 px-3 text-right">Disponible</th>
               <th className="py-2 px-3 text-right">Consumo/mes</th>
               <th className="py-2 px-3 text-right">Días inv.</th>
               {editable && <th className="py-2 px-3"></th>}
@@ -91,7 +91,7 @@ export default function InventarioTabla({
         </table>
       </div>
       <p className="text-xs text-gray-400 mt-2">
-        Días de inventario = (inventario / consumo mensual promedio) × 30.
+        Cantidad = inventario <b>disponible</b> (excluye lo comprometido para venta). Días = (disponible / consumo mensual promedio) × 30.
         <span className="text-red-600"> Rojo &lt; 15</span>,
         <span className="text-amber-600"> ámbar &lt; 30</span>,
         <span className="text-green-600"> verde ≥ 30</span> días.

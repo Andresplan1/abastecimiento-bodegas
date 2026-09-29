@@ -11,19 +11,21 @@ import { signOut } from "@/app/(app)/actions";
 interface Item {
   href: string;
   label: string;
+  icon: string;
   roles: Rol[];
 }
 
 const ALL: Rol[] = ["admin", "planeacion", "logistica", "vendedor", "jefe_bodega"];
 const ITEMS: Item[] = [
-  { href: "/dashboard", label: "Tableros", roles: ALL },
-  { href: "/inventario", label: "Inventario y días", roles: ALL },
-  { href: "/planeacion", label: "Planeación", roles: ["admin", "planeacion"] },
-  { href: "/abastecimiento", label: "Abastecimiento", roles: ALL },
-  { href: "/logistica/cruce", label: "Cruce de pedidos", roles: ["admin", "logistica"] },
-  { href: "/admin/usuarios", label: "Usuarios", roles: ["admin"] },
-  { href: "/admin/bodegas", label: "Bodegas y jefes", roles: ["admin"] },
-  { href: "/perfil", label: "Mi perfil", roles: ALL },
+  { href: "/dashboard", label: "Inicio", icon: "🏠", roles: ALL },
+  { href: "/inventario", label: "Inventario", icon: "📦", roles: ALL },
+  { href: "/planeacion", label: "Planeación (qué enviar)", icon: "🧭", roles: ["admin", "planeacion"] },
+  { href: "/abastecimiento", label: "Seguimiento de pedidos", icon: "🚚", roles: ALL },
+  { href: "/logistica/cruce", label: "Revisión de despachos", icon: "🔎", roles: ["admin", "logistica"] },
+  { href: "/logistica/ciudades", label: "Ciudades de entrega", icon: "📍", roles: ["admin", "logistica"] },
+  { href: "/admin/usuarios", label: "Usuarios", icon: "👤", roles: ["admin"] },
+  { href: "/admin/bodegas", label: "Bodegas y jefes", icon: "🏬", roles: ["admin"] },
+  { href: "/perfil", label: "Mi perfil", icon: "⚙️", roles: ALL },
 ];
 
 export default function AppShell({
@@ -60,10 +62,10 @@ export default function AppShell({
             <path d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
-        <Image src="/logo-o.png" alt="Prolub" width={36} height={36} className="h-9 w-9 object-contain" priority />
+        <Image src="/logo-o.png" alt="Prolub" width={40} height={40} className="h-10 w-10 object-contain" priority />
         <div className="leading-tight">
-          <p className="font-semibold text-sm">Abastecimiento</p>
-          <p className="text-[11px] text-white/70">Bodegas Externas · Prolub</p>
+          <p className="font-bold text-base">Abastecimiento</p>
+          <p className="text-xs text-white/70">Bodegas Externas · Prolub</p>
         </div>
       </header>
 
@@ -78,13 +80,14 @@ export default function AppShell({
 
         {/* Menú lateral */}
         <aside
-          className={`bg-brand-dark text-white w-64 flex-shrink-0 flex-col
-            fixed md:static z-40 top-14 md:top-0 bottom-0 md:bottom-auto
+          className={`bg-brand-dark text-white w-72 flex-shrink-0 flex flex-col
+            fixed md:sticky z-40 top-14 bottom-0 md:bottom-auto
+            md:top-14 md:self-start md:h-[calc(100vh-3.5rem)]
             transition-transform duration-200
-            ${mobileOpen ? "translate-x-0 flex" : "-translate-x-full"} md:translate-x-0
+            ${mobileOpen ? "translate-x-0" : "-translate-x-full"} md:translate-x-0
             ${deskCollapsed ? "md:hidden" : "md:flex"}`}
         >
-          <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+          <nav className="p-3 space-y-1.5 flex-1 overflow-y-auto">
             {items.map((i) => {
               const active = pathname === i.href || pathname.startsWith(i.href + "/");
               return (
@@ -92,20 +95,21 @@ export default function AppShell({
                   key={i.href}
                   href={i.href}
                   onClick={() => setMobileOpen(false)}
-                  className={`block rounded-lg px-3 py-2 text-sm ${
-                    active ? "bg-white/20 font-medium" : "hover:bg-white/10 text-white/90"
+                  className={`flex items-center gap-3 rounded-xl px-3 py-3 text-base ${
+                    active ? "bg-white/20 font-bold" : "hover:bg-white/10 text-white/90"
                   }`}
                 >
-                  {i.label}
+                  <span className="text-xl leading-none">{i.icon}</span>
+                  <span>{i.label}</span>
                 </Link>
               );
             })}
           </nav>
-          <div className="p-4 border-t border-white/10">
-            <p className="text-sm font-medium truncate">{profile.nombre}</p>
-            <p className="text-xs text-white/70 mb-3">{rolLabel}</p>
+          <div className="flex-none p-4 border-t border-white/10 bg-brand-dark">
+            <p className="text-base font-semibold truncate">{profile.nombre}</p>
+            <p className="text-sm text-white/70 mb-3">{rolLabel}</p>
             <form action={signOut}>
-              <button className="w-full text-left text-sm bg-white/10 hover:bg-white/20 rounded-lg px-3 py-2">
+              <button className="w-full text-left text-base font-semibold bg-white/10 hover:bg-white/20 rounded-xl px-3 py-3">
                 Cerrar sesión
               </button>
             </form>

@@ -1,7 +1,7 @@
 import { requireProfile } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import type { Bodega } from "@/lib/types";
-import { Kpi, SectionCard } from "@/components/ui";
+import { Kpi, SectionCard, Ayuda } from "@/components/ui";
 import InventarioTabla from "@/components/InventarioTabla";
 import SyncInventarioBtn from "@/components/SyncInventarioBtn";
 import Link from "next/link";
@@ -53,44 +53,51 @@ export default async function InventarioPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-800">Inventario y días de inventario</h1>
-          <p className="text-gray-500 text-sm">
-            Solo consulta. Inventario al {fecha}.
-            {ultSync?.exito && (
-              <span className="text-green-600">
-                {" "}· sincronizado desde <b>{ultSync.archivo}</b> ({new Date(ultSync.created_at).toLocaleString("es-CO")})
-              </span>
-            )}
-            {ultSync && !ultSync.exito && (
-              <span className="text-red-600"> · última sincronización de inventario falló: {ultSync.error}</span>
-            )}
-          </p>
-          {profile.rol === "admin" && (
-            <div className="mt-2">
-              <SyncInventarioBtn />
-            </div>
+      <div>
+        <h1 className="text-3xl font-bold text-gray-800">Inventario</h1>
+        <p className="text-gray-500 text-lg mt-1">
+          Cuánto producto hay en cada bodega hoy. Solo para consultar.
+        </p>
+        <p className="text-gray-400 text-base mt-0.5">
+          Datos al {fecha}.
+          {ultSync?.exito && (
+            <span className="text-green-600"> Actualizado ({new Date(ultSync.created_at).toLocaleString("es-CO")}).</span>
           )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {bodegas.map((b) => (
-            <Link
-              key={b.id}
-              href={`/inventario?bodega=${b.id}`}
-              className={`text-xs px-3 py-1.5 rounded-lg border ${
-                b.id === bodegaId ? "bg-brand text-white border-brand" : "border-gray-300 text-gray-600"
-              }`}
-            >
-              {b.nombre}
-            </Link>
-          ))}
-        </div>
+          {ultSync && !ultSync.exito && (
+            <span className="text-red-600"> La última actualización falló: {ultSync.error}</span>
+          )}
+        </p>
+        {profile.rol === "admin" && (
+          <div className="mt-3">
+            <SyncInventarioBtn />
+          </div>
+        )}
+      </div>
+
+      <Ayuda titulo="Cómo leer esta pantalla">
+        <p>
+          Elige una bodega con los botones de abajo. La columna <b>“Días”</b> dice cuánto dura el inventario:
+          si es <b className="text-red-600">menos de 15 días</b>, se está acabando y conviene enviar más.
+        </p>
+      </Ayuda>
+
+      <div className="flex flex-wrap gap-2">
+        {bodegas.map((b) => (
+          <Link
+            key={b.id}
+            href={`/inventario?bodega=${b.id}`}
+            className={`text-base font-medium px-4 py-2.5 rounded-xl border-2 ${
+              b.id === bodegaId ? "bg-brand text-white border-brand" : "border-gray-300 text-gray-600 bg-white hover:bg-gray-50"
+            }`}
+          >
+            {b.nombre}
+          </Link>
+        ))}
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Kpi titulo="Productos con inventario" valor={num(filas.length)} />
-        <Kpi titulo="Unidades en inventario" valor={num(filas.reduce((a, f) => a + Number(f.cantidad_inventario), 0))} />
+        <Kpi titulo="Unidades disponibles" valor={num(filas.reduce((a, f) => a + Number(f.cantidad_inventario), 0))} />
         <Kpi titulo="Valor del inventario" valor={money(valorTotal)} />
         <Kpi titulo="Productos < 15 días" valor={num(bajoStock)} color="text-red-600" />
       </div>

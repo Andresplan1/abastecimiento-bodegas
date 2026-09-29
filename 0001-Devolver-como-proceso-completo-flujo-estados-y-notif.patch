@@ -1,0 +1,997 @@
+From 64d9d1bf72139c9edf427f0cd872d85623ef41bb Mon Sep 17 00:00:00 2001
+From: Andres SVR <planeacion1@gulfcolombia.com>
+Date: Tue, 11 Aug 2026 20:04:42 +0000
+Subject: [PATCH] =?UTF-8?q?Devolver=20como=20proceso=20completo=20(flujo,?=
+ =?UTF-8?q?=20estados=20y=20notificaciones)=20+=20d=C3=ADas=20de=20inventa?=
+ =?UTF-8?q?rio=20en=20Devolver=20y=20d=C3=ADas=20proyectados=20con=20el=20?=
+ =?UTF-8?q?env=C3=ADo=20en=20Abastecimiento?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/app/(app)/abastecimiento/actions.ts      |  49 +++++--
+ src/app/(app)/abastecimiento/page.tsx        |   8 +-
+ src/app/(app)/planeacion/actions.ts          |   3 +-
+ src/app/(app)/planeacion/devolver/actions.ts |  57 +++++++++
+ src/app/(app)/planeacion/devolver/page.tsx   | 115 ++++++++++-------
+ src/app/(app)/planeacion/page.tsx            |   3 +-
+ src/app/(app)/planeacion/traslados/page.tsx  |   1 +
+ src/components/DevolverForm.tsx              | 107 ++++++++++++++++
+ src/components/PedidoCard.tsx                |  63 +++++----
+ src/components/PlaneacionTablaForm.tsx       |  15 +++
+ src/lib/notificaciones.ts                    | 127 +++++++++++++------
+ supabase/migrations/2026-07_devolver.sql     |  55 ++++++++
+ 12 files changed, 477 insertions(+), 126 deletions(-)
+ create mode 100644 src/app/(app)/planeacion/devolver/actions.ts
+ create mode 100644 src/components/DevolverForm.tsx
+ create mode 100644 supabase/migrations/2026-07_devolver.sql
+
+diff --git a/src/app/(app)/abastecimiento/actions.ts b/src/app/(app)/abastecimiento/actions.ts
+index e5d079f..1c8e908 100644
+--- a/src/app/(app)/abastecimiento/actions.ts
++++ b/src/app/(app)/abastecimiento/actions.ts
+@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server";
+ import { notificarDespacho, notificarLiberado } from "@/lib/notificaciones";
+ import { revalidatePath } from "next/cache";
+ 
++type TipoMov = "abastecer" | "devolver";
++
+ async function ctx() {
+   const supabase = createClient();
+   const {
+@@ -14,73 +16,92 @@ async function ctx() {
+   return { supabase, user, perfil: perfil as { rol: string; bodega_id: number | null } };
+ }
+ 
+-// Administrador / planeación: elimina un pedido completo (periodo + bodega).
+-// Útil para borrar traslados de prueba.
++function tipoDe(formData: FormData): TipoMov {
++  return String(formData.get("tipo")) === "devolver" ? "devolver" : "abastecer";
++}
++
++// Administrador / planeación: elimina un pedido completo (periodo + bodega + tipo).
+ export async function eliminarPedido(formData: FormData) {
+   const { supabase, perfil } = await ctx();
+   if (!["admin", "planeacion"].includes(perfil.rol)) throw new Error("No autorizado");
+   const periodo = String(formData.get("periodo"));
+   const bodegaId = Number(formData.get("bodega_id"));
++  const tipo = tipoDe(formData);
+   const { error } = await supabase
+     .from("asignaciones")
+     .delete()
+     .eq("periodo", periodo)
+-    .eq("bodega_id", bodegaId);
++    .eq("bodega_id", bodegaId)
++    .eq("tipo", tipo);
+   if (error) throw new Error(error.message);
+   revalidatePath("/abastecimiento");
+   revalidatePath("/planeacion/traslados");
+ }
+ 
+-// Logística: marca el despacho y notifica a vendedores + jefe de bodega.
++// Logística: marca la salida (despacho / recogida) y notifica.
+ export async function marcarDespachado(formData: FormData) {
+   const { supabase, user, perfil } = await ctx();
+   if (!["logistica", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
+   const periodo = String(formData.get("periodo"));
+   const bodegaId = Number(formData.get("bodega_id"));
++  const tipo = tipoDe(formData);
+   const { error } = await supabase
+     .from("asignaciones")
+     .update({ estado: "en_transito", despachado_at: new Date().toISOString() })
+     .eq("periodo", periodo)
+     .eq("bodega_id", bodegaId)
++    .eq("tipo", tipo)
+     .eq("estado", "asignado");
+   if (error) throw new Error(error.message);
+-  await notificarDespacho(periodo, bodegaId, user.id);
++  await notificarDespacho(periodo, bodegaId, user.id, tipo);
+   revalidatePath("/abastecimiento");
+ }
+ 
+-// Jefe de bodega: confirma la recepción del producto.
++// Confirma recepción. Abastecer: jefe de la bodega. Devolver: logística/planeación (llega a planta).
+ export async function confirmarRecepcion(formData: FormData) {
+   const { supabase, perfil } = await ctx();
+   const bodegaId = Number(formData.get("bodega_id"));
+-  if (!["jefe_bodega", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
+-  if (perfil.rol === "jefe_bodega" && perfil.bodega_id !== bodegaId)
+-    throw new Error("Solo puedes confirmar tu bodega");
++  const tipo = tipoDe(formData);
++  if (tipo === "devolver") {
++    if (!["logistica", "planeacion", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
++  } else {
++    if (!["jefe_bodega", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
++    if (perfil.rol === "jefe_bodega" && perfil.bodega_id !== bodegaId)
++      throw new Error("Solo puedes confirmar tu bodega");
++  }
+   const periodo = String(formData.get("periodo"));
+   const { error } = await supabase
+     .from("asignaciones")
+     .update({ estado: "recibido", recibido_at: new Date().toISOString() })
+     .eq("periodo", periodo)
+     .eq("bodega_id", bodegaId)
++    .eq("tipo", tipo)
+     .eq("estado", "en_transito");
+   if (error) throw new Error(error.message);
+   revalidatePath("/abastecimiento");
+ }
+ 
+-// Jefe de bodega: libera el producto y notifica a planeación + logística.
++// Cierra el proceso (libera / recibido en planta) y notifica.
+ export async function liberar(formData: FormData) {
+   const { supabase, user, perfil } = await ctx();
+   const bodegaId = Number(formData.get("bodega_id"));
+-  if (!["jefe_bodega", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
+-  if (perfil.rol === "jefe_bodega" && perfil.bodega_id !== bodegaId)
+-    throw new Error("Solo puedes liberar tu bodega");
++  const tipo = tipoDe(formData);
++  if (tipo === "devolver") {
++    if (!["logistica", "planeacion", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
++  } else {
++    if (!["jefe_bodega", "admin"].includes(perfil.rol)) throw new Error("No autorizado");
++    if (perfil.rol === "jefe_bodega" && perfil.bodega_id !== bodegaId)
++      throw new Error("Solo puedes liberar tu bodega");
++  }
+   const periodo = String(formData.get("periodo"));
+   const { error } = await supabase
+     .from("asignaciones")
+     .update({ estado: "liberado", liberado_at: new Date().toISOString() })
+     .eq("periodo", periodo)
+     .eq("bodega_id", bodegaId)
++    .eq("tipo", tipo)
+     .eq("estado", "recibido");
+   if (error) throw new Error(error.message);
+-  await notificarLiberado(periodo, bodegaId, user.id);
++  await notificarLiberado(periodo, bodegaId, user.id, tipo);
+   revalidatePath("/abastecimiento");
+ }
+diff --git a/src/app/(app)/abastecimiento/page.tsx b/src/app/(app)/abastecimiento/page.tsx
+index 7d3a891..23210d1 100644
+--- a/src/app/(app)/abastecimiento/page.tsx
++++ b/src/app/(app)/abastecimiento/page.tsx
+@@ -20,7 +20,7 @@ export default async function AbastecimientoPage() {
+   const { data } = await supabase
+     .from("asignaciones")
+     .select(
+-      "periodo, bodega_id, estado, cantidad_asignada, articulo, bodegas(nombre, ciudad), productos(descripcion, galones_por_unidad)"
++      "periodo, bodega_id, estado, tipo, cantidad_asignada, articulo, bodegas(nombre, ciudad), productos(descripcion, galones_por_unidad)"
+     )
+     .neq("estado", "borrador")
+     .order("periodo", { ascending: false });
+@@ -33,7 +33,8 @@ export default async function AbastecimientoPage() {
+   // Agrupar por periodo + bodega, con sus líneas y kilos
+   const mapa = new Map<string, Grupo>();
+   for (const f of filas) {
+-    const key = `${f.periodo}__${f.bodega_id}`;
++    const tipo = f.tipo === "devolver" ? "devolver" : "abastecer";
++    const key = `${f.periodo}__${f.bodega_id}__${tipo}`;
+     const g =
+       mapa.get(key) ??
+       ({
+@@ -42,6 +43,7 @@ export default async function AbastecimientoPage() {
+         bodega: f.bodegas?.nombre ?? "",
+         ciudad: f.bodegas?.ciudad ?? null,
+         estado: f.estado as EstadoAsignacion,
++        tipo,
+         totalCantidad: 0,
+         totalKilos: 0,
+         lineas: [],
+@@ -79,7 +81,7 @@ export default async function AbastecimientoPage() {
+       <div className="grid md:grid-cols-2 gap-4">
+         {grupos.map((g) => (
+           <PedidoCard
+-            key={g.periodo + g.bodega_id}
++            key={g.periodo + g.bodega_id + g.tipo}
+             g={g}
+             rol={profile.rol}
+             perfilBodegaId={profile.bodega_id}
+diff --git a/src/app/(app)/planeacion/actions.ts b/src/app/(app)/planeacion/actions.ts
+index 5d9d561..468839c 100644
+--- a/src/app/(app)/planeacion/actions.ts
++++ b/src/app/(app)/planeacion/actions.ts
+@@ -41,6 +41,7 @@ async function upsertLineas(
+     periodo,
+     bodega_id: bodegaId,
+     articulo: l.articulo,
++    tipo: "abastecer",
+     cantidad_sugerida: l.sugerida,
+     cantidad_asignada: l.cantidad,
+     estado,
+@@ -51,7 +52,7 @@ async function upsertLineas(
+   if (rows.length === 0) return;
+   const { error } = await supabase
+     .from("asignaciones")
+-    .upsert(rows, { onConflict: "periodo,bodega_id,articulo" });
++    .upsert(rows, { onConflict: "periodo,bodega_id,articulo,tipo" });
+   if (error) throw new Error(error.message);
+ }
+ 
+diff --git a/src/app/(app)/planeacion/devolver/actions.ts b/src/app/(app)/planeacion/devolver/actions.ts
+new file mode 100644
+index 0000000..8792bbf
+--- /dev/null
++++ b/src/app/(app)/planeacion/devolver/actions.ts
+@@ -0,0 +1,57 @@
++"use server";
++
++import { createClient } from "@/lib/supabase/server";
++import { notificarLogistica } from "@/lib/notificaciones";
++import { revalidatePath } from "next/cache";
++
++async function requireUser() {
++  const supabase = createClient();
++  const {
++    data: { user },
++  } = await supabase.auth.getUser();
++  if (!user) throw new Error("No autenticado");
++  return { supabase, user };
++}
++
++function leerLineas(formData: FormData) {
++  const lineas: { articulo: string; cantidad: number }[] = [];
++  for (const [k, v] of formData.entries()) {
++    if (k.startsWith("dev::")) {
++      const articulo = k.slice(5);
++      const cantidad = Number(v || 0);
++      if (cantidad > 0) lineas.push({ articulo, cantidad });
++    }
++  }
++  return lineas;
++}
++
++// Planeación solicita devolver a la planta -> crea la devolución y notifica a logística.
++export async function solicitarDevolucion(formData: FormData) {
++  const { supabase, user } = await requireUser();
++  const periodo = String(formData.get("periodo"));
++  const bodegaId = Number(formData.get("bodega_id"));
++  const lineas = leerLineas(formData);
++  if (lineas.length === 0) return;
++
++  const now = new Date().toISOString();
++  const rows = lineas.map((l) => ({
++    periodo,
++    bodega_id: bodegaId,
++    articulo: l.articulo,
++    tipo: "devolver",
++    cantidad_sugerida: l.cantidad,
++    cantidad_asignada: l.cantidad,
++    estado: "asignado",
++    creado_por: user.id,
++    asignado_at: now,
++    updated_at: now,
++  }));
++  const { error } = await supabase
++    .from("asignaciones")
++    .upsert(rows, { onConflict: "periodo,bodega_id,articulo,tipo" });
++  if (error) throw new Error(error.message);
++
++  await notificarLogistica(periodo, bodegaId, user.id, "devolver");
++  revalidatePath("/planeacion/devolver");
++  revalidatePath("/abastecimiento");
++}
+diff --git a/src/app/(app)/planeacion/devolver/page.tsx b/src/app/(app)/planeacion/devolver/page.tsx
+index bdbc7f0..ec87fe6 100644
+--- a/src/app/(app)/planeacion/devolver/page.tsx
++++ b/src/app/(app)/planeacion/devolver/page.tsx
+@@ -1,11 +1,18 @@
+ import { createClient } from "@/lib/supabase/server";
+-import type { Bodega } from "@/lib/types";
++import type { Bodega, EstadoAsignacion } from "@/lib/types";
++import { ESTADOS } from "@/lib/types";
+ import { SectionCard, Kpi } from "@/components/ui";
+ import BodegaSelector from "@/components/BodegaSelector";
++import DevolverForm, { type FilaDev } from "@/components/DevolverForm";
+ import { num, money } from "@/lib/format";
+ 
+ export const dynamic = "force-dynamic";
+ 
++function periodoDefault() {
++  const d = new Date();
++  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
++}
++
+ export default async function DevolverPage({ searchParams }: { searchParams: { bodega?: string } }) {
+   const supabase = createClient();
+ 
+@@ -14,80 +21,100 @@ export default async function DevolverPage({ searchParams }: { searchParams: { b
+     .select("*")
+     .eq("es_externa", true)
+     .order("nombre");
+-  const bodegas = [{ id: 0, nombre: "Todas las bodegas externas" } as any, ...((bodegasData ?? []) as Bodega[])];
+-  const bodegaId = searchParams.bodega ? Number(searchParams.bodega) : 0;
++  const bodegas = (bodegasData ?? []) as Bodega[];
++  const bodegaId = Number(searchParams.bodega) || bodegas[0]?.id;
++  const bodegaSel = bodegas.find((b) => b.id === bodegaId);
++  const periodo = periodoDefault();
+ 
+-  const { data, error } = await supabase.rpc("rpc_devolver", {
+-    p_meses: 8,
+-    p_bodega: bodegaId || null,
+-  });
+-  const filas = (data ?? []) as any[];
++  const [dev, enProceso] = await Promise.all([
++    supabase.rpc("rpc_devolver", { p_meses: 8, p_bodega: bodegaId }),
++    supabase
++      .from("asignaciones")
++      .select("articulo, cantidad_asignada, estado, periodo, productos(descripcion)")
++      .eq("tipo", "devolver")
++      .eq("bodega_id", bodegaId)
++      .order("periodo", { ascending: false }),
++  ]);
+ 
+-  const valorTotal = filas.reduce((a, r) => a + Number(r.valor ?? 0), 0);
+-  const unidades = filas.reduce((a, r) => a + Number(r.cantidad_inventario ?? 0), 0);
++  const filas: FilaDev[] = (dev.data ?? []).map((r: any) => ({
++    articulo: r.articulo,
++    descripcion: r.descripcion,
++    cantidad_inventario: Number(r.cantidad_inventario),
++    galones: Number(r.galones),
++    valor: Number(r.valor),
++    dias_inventario: r.dias_inventario === null ? null : Number(r.dias_inventario),
++    ultima_venta: r.ultima_venta,
++  }));
++
++  const valorTotal = filas.reduce((a, r) => a + r.valor, 0);
++  const unidades = filas.reduce((a, r) => a + r.cantidad_inventario, 0);
++  const proceso = (enProceso.data ?? []) as any[];
+ 
+   return (
+     <div className="space-y-5">
+       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+         <p className="text-sm text-gray-500 max-w-2xl">
+-          Productos con inventario en bodegas externas que <b>no han tenido rotación</b> (ni ventas ni despachos)
+-          en los últimos 8 meses. Candidatos a devolver a la bodega principal para recuperar su valor.
++          Productos con inventario en la bodega externa <b>sin rotación en 8 meses</b>. Solicita su devolución a la
++          planta principal; el proceso se sigue igual que un abastecimiento (logística recoge → recibido en planta).
+         </p>
+-        <BodegaSelector bodegas={bodegas as any} basePath="/planeacion/devolver" label="Bodega" />
++        <BodegaSelector bodegas={bodegas} basePath="/planeacion/devolver" label="Bodega externa" />
+       </div>
+ 
+-      {error ? (
++      {dev.error ? (
+         <SectionCard titulo="Pendiente de migración">
+           <p className="text-sm text-gray-600">
+-            Falta ejecutar <code>2026-07_retail.sql</code> y recargar las ventas.
++            Ejecuta <code>2026-07_devolver.sql</code> en Supabase.
+           </p>
+         </SectionCard>
+       ) : (
+         <>
+           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+-            <Kpi titulo="Productos sin rotación" valor={num(filas.length)} color="text-red-600" />
+-            <Kpi titulo="Unidades a devolver" valor={num(unidades)} />
++            <Kpi titulo="Productos sin rotación" valor={num(filas.length)} color="text-rojo" />
++            <Kpi titulo="Unidades" valor={num(unidades)} />
+             <Kpi titulo="Valor a recuperar" valor={money(valorTotal)} color="text-amber-600" />
+           </div>
+ 
+-          <SectionCard titulo="Productos a devolver">
++          <SectionCard titulo={`Productos a devolver · ${bodegaSel?.nombre ?? ""}`}>
+             {filas.length === 0 ? (
+-              <p className="text-sm text-gray-500">
+-                No hay productos sin rotación con inventario en esta selección. 🎉
+-              </p>
++              <p className="text-sm text-gray-500">No hay productos sin rotación en esta bodega. 🎉</p>
+             ) : (
+-              <div className="overflow-auto max-h-[600px]">
++              <DevolverForm filas={filas} periodo={periodo} bodegaId={bodegaId} />
++            )}
++          </SectionCard>
++
++          {proceso.length > 0 && (
++            <SectionCard titulo="Devoluciones en proceso" desc="Seguimiento de las devoluciones solicitadas desde esta bodega.">
++              <div className="overflow-auto max-h-[320px]">
+                 <table className="w-full text-sm">
+                   <thead className="text-left text-gray-500 border-b sticky top-0 bg-white">
+                     <tr>
+-                      <th className="py-2 px-2">SKU</th>
+-                      <th className="py-2 px-2">Producto</th>
+-                      <th className="py-2 px-2">Bodega</th>
+-                      <th className="py-2 px-2 text-right">Inventario</th>
+-                      <th className="py-2 px-2 text-right">Galones</th>
+-                      <th className="py-2 px-2 text-right">Valor</th>
+-                      <th className="py-2 px-2">Última venta</th>
++                      <th className="py-2">Periodo</th>
++                      <th className="py-2">Producto</th>
++                      <th className="py-2 text-right">Cantidad</th>
++                      <th className="py-2">Estado</th>
+                     </tr>
+                   </thead>
+                   <tbody>
+-                    {filas.map((r, i) => (
+-                      <tr key={`${r.bodega_id}-${r.articulo}-${i}`} className="border-b border-gray-50 hover:bg-gray-50">
+-                        <td className="py-1.5 px-2 font-mono text-xs">{r.articulo}</td>
+-                        <td className="py-1.5 px-2">{r.descripcion}</td>
+-                        <td className="py-1.5 px-2">{r.bodega}</td>
+-                        <td className="py-1.5 px-2 text-right">{num(r.cantidad_inventario)}</td>
+-                        <td className="py-1.5 px-2 text-right">{num(r.galones)}</td>
+-                        <td className="py-1.5 px-2 text-right">{money(r.valor)}</td>
+-                        <td className="py-1.5 px-2 text-gray-500">
+-                          {r.ultima_venta ? String(r.ultima_venta).slice(0, 7) : "Sin registro"}
+-                        </td>
+-                      </tr>
+-                    ))}
++                    {proceso.map((r, i) => {
++                      const est = ESTADOS[r.estado as EstadoAsignacion];
++                      return (
++                        <tr key={i} className="border-b border-gray-50">
++                          <td className="py-1.5">{String(r.periodo).slice(0, 7)}</td>
++                          <td className="py-1.5">
++                            <span className="font-mono text-xs text-gray-500">{r.articulo}</span> {r.productos?.descripcion ?? ""}
++                          </td>
++                          <td className="py-1.5 text-right">{num(r.cantidad_asignada)}</td>
++                          <td className="py-1.5">
++                            <span className={`badge ${est?.color ?? ""}`}>{est?.label ?? r.estado}</span>
++                          </td>
++                        </tr>
++                      );
++                    })}
+                   </tbody>
+                 </table>
+               </div>
+-            )}
+-          </SectionCard>
++            </SectionCard>
++          )}
+         </>
+       )}
+     </div>
+diff --git a/src/app/(app)/planeacion/page.tsx b/src/app/(app)/planeacion/page.tsx
+index f932d39..a16ea43 100644
+--- a/src/app/(app)/planeacion/page.tsx
++++ b/src/app/(app)/planeacion/page.tsx
+@@ -33,7 +33,8 @@ export default async function PlaneacionPage({
+       .from("asignaciones")
+       .select("articulo, cantidad_asignada")
+       .eq("bodega_id", bodegaId)
+-      .eq("periodo", periodo),
++      .eq("periodo", periodo)
++      .eq("tipo", "abastecer"),
+   ]);
+ 
+   const asignadaPorArt = new Map<string, number>();
+diff --git a/src/app/(app)/planeacion/traslados/page.tsx b/src/app/(app)/planeacion/traslados/page.tsx
+index dbfa8a8..8c5cc8f 100644
+--- a/src/app/(app)/planeacion/traslados/page.tsx
++++ b/src/app/(app)/planeacion/traslados/page.tsx
+@@ -14,6 +14,7 @@ export default async function TrasladosPage() {
+     .select(
+       "id, periodo, articulo, cantidad_asignada, cantidad_recibida, estado, bodega_id, bodegas(nombre), productos(descripcion, galones_por_unidad)"
+     )
++    .eq("tipo", "abastecer")
+     .order("periodo", { ascending: false })
+     .order("bodega_id");
+ 
+diff --git a/src/components/DevolverForm.tsx b/src/components/DevolverForm.tsx
+new file mode 100644
+index 0000000..e21a482
+--- /dev/null
++++ b/src/components/DevolverForm.tsx
+@@ -0,0 +1,107 @@
++"use client";
++
++import { useState } from "react";
++import { num, money, nf1 } from "@/lib/format";
++import { solicitarDevolucion } from "@/app/(app)/planeacion/devolver/actions";
++
++export interface FilaDev {
++  articulo: string;
++  descripcion: string | null;
++  cantidad_inventario: number;
++  galones: number;
++  valor: number;
++  dias_inventario: number | null;
++  ultima_venta: string | null;
++}
++
++export default function DevolverForm({
++  filas,
++  periodo,
++  bodegaId,
++}: {
++  filas: FilaDev[];
++  periodo: string;
++  bodegaId: number;
++}) {
++  const [q, setQ] = useState("");
++  const [cant, setCant] = useState<Record<string, number>>(() => {
++    const o: Record<string, number> = {};
++    filas.forEach((f) => (o[f.articulo] = Math.round(f.cantidad_inventario)));
++    return o;
++  });
++
++  const matches = (r: FilaDev) =>
++    r.articulo.toLowerCase().includes(q.toLowerCase()) ||
++    (r.descripcion ?? "").toLowerCase().includes(q.toLowerCase());
++
++  const totalSel = filas.filter((f) => (cant[f.articulo] ?? 0) > 0).length;
++
++  return (
++    <form>
++      <input type="hidden" name="periodo" value={periodo} />
++      <input type="hidden" name="bodega_id" value={bodegaId} />
++
++      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
++        <input className="input max-w-sm" placeholder="Buscar SKU o producto…" value={q} onChange={(e) => setQ(e.target.value)} />
++        <div className="flex items-center gap-3">
++          <span className="text-sm text-gray-500">{totalSel} productos a devolver</span>
++          <button formAction={solicitarDevolucion} className="btn-primary">
++            Solicitar devolución
++          </button>
++        </div>
++      </div>
++
++      <div className="overflow-auto max-h-[560px] border border-gray-100 rounded-lg">
++        <table className="w-full text-sm">
++          <thead className="text-left text-gray-500 border-b sticky top-0 bg-gray-50 z-10">
++            <tr>
++              <th className="py-2 px-3">Producto</th>
++              <th className="py-2 px-3 text-right">Inventario</th>
++              <th className="py-2 px-3 text-right">Días inv.</th>
++              <th className="py-2 px-3 text-right">Valor</th>
++              <th className="py-2 px-3">Última venta</th>
++              <th className="py-2 px-3 text-right">A devolver</th>
++            </tr>
++          </thead>
++          <tbody>
++            {filas.map((r) => (
++              <tr key={r.articulo} className={`border-b border-gray-50 hover:bg-gray-50 ${matches(r) ? "" : "hidden"}`}>
++                <td className="py-1.5 px-3">
++                  <span className="font-mono text-xs text-gray-500">{r.articulo}</span>
++                  <br />
++                  <span className="text-gray-800">{r.descripcion}</span>
++                </td>
++                <td className="py-1.5 px-3 text-right">{num(r.cantidad_inventario)}</td>
++                <td className="py-1.5 px-3 text-right">
++                  {r.dias_inventario === null ? (
++                    <span className="text-red-500" title="Sin consumo en 12 meses">∞</span>
++                  ) : (
++                    nf1.format(r.dias_inventario)
++                  )}
++                </td>
++                <td className="py-1.5 px-3 text-right">{money(r.valor)}</td>
++                <td className="py-1.5 px-3 text-gray-500">{r.ultima_venta ? String(r.ultima_venta).slice(0, 7) : "Sin registro"}</td>
++                <td className="py-1.5 px-3 text-right">
++                  <input
++                    name={`dev::${r.articulo}`}
++                    type="number"
++                    step="any"
++                    min="0"
++                    value={cant[r.articulo] ?? 0}
++                    onChange={(e) => setCant((p) => ({ ...p, [r.articulo]: Number(e.target.value) }))}
++                    className="input !py-1 !px-2 w-24 text-right"
++                  />
++                </td>
++              </tr>
++            ))}
++          </tbody>
++        </table>
++      </div>
++      <p className="text-xs text-gray-400 mt-2">
++        Estos productos no han tenido rotación en 8 meses. Define cuánto devolver a la planta principal y usa
++        “Solicitar devolución” para iniciar el proceso (se notifica a logística). El seguimiento aparece en la
++        pestaña Abastecimiento con la etiqueta “Devolución”. Días ∞ = sin consumo registrado.
++      </p>
++    </form>
++  );
++}
+diff --git a/src/components/PedidoCard.tsx b/src/components/PedidoCard.tsx
+index 99875aa..bc30216 100644
+--- a/src/components/PedidoCard.tsx
++++ b/src/components/PedidoCard.tsx
+@@ -24,6 +24,7 @@ export interface Grupo {
+   bodega: string;
+   ciudad: string | null;
+   estado: EstadoAsignacion;
++  tipo: "abastecer" | "devolver";
+   totalCantidad: number;
+   totalKilos: number;
+   lineas: Linea[];
+@@ -32,20 +33,38 @@ export interface Grupo {
+ export default function PedidoCard({
+   g,
+   rol,
+-  perfilBodegaId,
+ }: {
+   g: Grupo;
+   rol: Rol;
+-  perfilBodegaId: number | null;
++  perfilBodegaId?: number | null;
+ }) {
+   const [abierto, setAbierto] = useState(false);
+   const est = ESTADOS[g.estado];
++  const dev = g.tipo === "devolver";
++
++  const puedeDespachar = ["logistica", "admin"].includes(rol);
++  const puedeRecibir = dev ? ["logistica", "planeacion", "admin"].includes(rol) : ["jefe_bodega", "admin"].includes(rol);
++
++  function Hidden() {
++    return (
++      <>
++        <input type="hidden" name="periodo" value={g.periodo} />
++        <input type="hidden" name="bodega_id" value={g.bodega_id} />
++        <input type="hidden" name="tipo" value={g.tipo} />
++      </>
++    );
++  }
+ 
+   return (
+-    <div className="card p-5">
+-      <div className="flex items-start justify-between">
++    <div className={`card p-5 ${dev ? "border-amber-300" : ""}`}>
++      <div className="flex items-start justify-between gap-2">
+         <div>
+-          <p className="font-semibold text-gray-800">{g.bodega}</p>
++          <div className="flex items-center gap-2">
++            <p className="font-semibold text-gray-800">{g.bodega}</p>
++            <span className={`badge ${dev ? "bg-amber-100 text-amber-800" : "bg-brand/10 text-brand"}`}>
++              {dev ? "Devolución" : "Abastecimiento"}
++            </span>
++          </div>
+           <p className="text-xs text-gray-500">
+             {g.ciudad} · Periodo {g.periodo.slice(0, 7)}
+           </p>
+@@ -72,38 +91,36 @@ export default function PedidoCard({
+         <button type="button" onClick={() => setAbierto(true)} className="btn-ghost text-xs">
+           Ver detalle del pedido
+         </button>
+-        {(rol === "logistica" || rol === "admin") && g.estado === "asignado" && (
++        {puedeDespachar && g.estado === "asignado" && (
+           <form action={marcarDespachado}>
+-            <input type="hidden" name="periodo" value={g.periodo} />
+-            <input type="hidden" name="bodega_id" value={g.bodega_id} />
+-            <button className="btn-primary text-xs">Marcar despachado</button>
++            <Hidden />
++            <button className="btn-primary text-xs">{dev ? "Marcar recogido" : "Marcar despachado"}</button>
+           </form>
+         )}
+-        {(rol === "jefe_bodega" || rol === "admin") && g.estado === "en_transito" && (
++        {puedeRecibir && g.estado === "en_transito" && (
+           <form action={confirmarRecepcion}>
+-            <input type="hidden" name="periodo" value={g.periodo} />
+-            <input type="hidden" name="bodega_id" value={g.bodega_id} />
+-            <button className="btn-primary text-xs">Confirmar recepción</button>
++            <Hidden />
++            <button className="btn-primary text-xs">{dev ? "Confirmar recepción en planta" : "Confirmar recepción"}</button>
+           </form>
+         )}
+-        {(rol === "jefe_bodega" || rol === "admin") && g.estado === "recibido" && (
++        {puedeRecibir && g.estado === "recibido" && (
+           <form action={liberar}>
+-            <input type="hidden" name="periodo" value={g.periodo} />
+-            <input type="hidden" name="bodega_id" value={g.bodega_id} />
+-            <button className="btn-primary text-xs">Liberar producto</button>
++            <Hidden />
++            <button className="btn-primary text-xs">{dev ? "Cerrar devolución" : "Liberar producto"}</button>
+           </form>
+         )}
+         {g.estado === "liberado" && (
+-          <span className="text-xs text-green-600 self-center">✓ Producto disponible en bodega</span>
++          <span className="text-xs text-green-600 self-center">
++            {dev ? "✓ Devolución recibida en planta" : "✓ Producto disponible en bodega"}
++          </span>
+         )}
+         {(rol === "admin" || rol === "planeacion") && (
+           <form action={eliminarPedido} className="ml-auto">
+-            <input type="hidden" name="periodo" value={g.periodo} />
+-            <input type="hidden" name="bodega_id" value={g.bodega_id} />
++            <Hidden />
+             <button
+               className="btn text-xs border border-red-200 text-red-600 hover:bg-red-50"
+               onClick={(e) => {
+-                if (!confirm(`¿Eliminar el pedido de ${g.bodega} (${g.periodo.slice(0, 7)})? Esta acción no se puede deshacer.`))
++                if (!confirm(`¿Eliminar este pedido de ${g.bodega} (${g.periodo.slice(0, 7)})? No se puede deshacer.`))
+                   e.preventDefault();
+               }}
+             >
+@@ -118,7 +135,9 @@ export default function PedidoCard({
+           <div className="bg-white rounded-xl w-full max-w-2xl my-8 shadow-xl">
+             <div className="printable">
+               <div className="p-5 border-b">
+-                <h3 className="text-lg font-bold text-gray-800">Pedido · {g.bodega}</h3>
++                <h3 className="text-lg font-bold text-gray-800">
++                  {dev ? "Devolución" : "Pedido"} · {g.bodega}
++                </h3>
+                 <p className="text-sm text-gray-500">
+                   {g.ciudad} · Periodo {g.periodo.slice(0, 7)} · {est.label}
+                 </p>
+diff --git a/src/components/PlaneacionTablaForm.tsx b/src/components/PlaneacionTablaForm.tsx
+index e8bfb8b..2d185e1 100644
+--- a/src/components/PlaneacionTablaForm.tsx
++++ b/src/components/PlaneacionTablaForm.tsx
+@@ -97,6 +97,8 @@ export default function PlaneacionTablaForm({
+               <th className="py-2 px-3 text-right">Inv. satélite</th>
+               <th className="py-2 px-3 text-right">Inv. propio A11-001<br /><span className="font-normal text-[10px]">(disponible)</span></th>
+               <th className="py-2 px-3 text-right">Consumo prom/mes<br /><span className="font-normal text-[10px]">(zona)</span></th>
++              <th className="py-2 px-3 text-right">Días hoy</th>
++              <th className="py-2 px-3 text-right">Días c/ envío</th>
+               <th className="py-2 px-3 text-right">A enviar (und)</th>
+               <th className="py-2 px-3 text-right">Kilos</th>
+             </tr>
+@@ -106,6 +108,11 @@ export default function PlaneacionTablaForm({
+               const c = cant[r.articulo] ?? 0;
+               const kg = kilos(c, r.galones_por_unidad);
+               const faltaPropio = c > r.inv_principal_disp;
++              const consumo = Number(r.consumo_mes_zona) || 0;
++              const diasHoy = consumo > 0 ? (r.inv_satelite / consumo) * 30 : null;
++              const diasEnvio = consumo > 0 ? ((r.inv_satelite + c) / consumo) * 30 : null;
++              const colorDias = (d: number | null) =>
++                d === null ? "text-gray-400" : d < 15 ? "text-red-600" : d < 30 ? "text-amber-600" : "text-green-600";
+               return (
+                 <tr key={r.articulo} className={`border-b border-gray-50 hover:bg-gray-50 ${matches(r) ? "" : "hidden"}`}>
+                   <td className="py-1.5 px-3">
+@@ -118,6 +125,12 @@ export default function PlaneacionTablaForm({
+                     {num(r.inv_principal_disp)}
+                   </td>
+                   <td className="py-1.5 px-3 text-right">{nf1.format(r.consumo_mes_zona)}</td>
++                  <td className={`py-1.5 px-3 text-right ${colorDias(diasHoy)}`}>
++                    {diasHoy === null ? "—" : nf1.format(diasHoy)}
++                  </td>
++                  <td className={`py-1.5 px-3 text-right font-medium ${colorDias(diasEnvio)}`}>
++                    {diasEnvio === null ? "—" : nf1.format(diasEnvio)}
++                  </td>
+                   <td className="py-1.5 px-3 text-right">
+                     <input type="hidden" name={`sug::${r.articulo}`} value={Math.round(r.sugerido) || 0} />
+                     <input
+@@ -146,6 +159,8 @@ export default function PlaneacionTablaForm({
+               <td></td>
+               <td></td>
+               <td></td>
++              <td></td>
++              <td></td>
+               <td className="py-2 px-3 text-right">{num(totalUnid)}</td>
+               <td className="py-2 px-3 text-right text-brand">{nf1.format(totalKilos)} kg</td>
+             </tr>
+diff --git a/src/lib/notificaciones.ts b/src/lib/notificaciones.ts
+index 0e643b5..2b6d115 100644
+--- a/src/lib/notificaciones.ts
++++ b/src/lib/notificaciones.ts
+@@ -6,13 +6,21 @@ const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "";
+ 
+ type Tipo = "asignado" | "despachado" | "liberado";
+ 
+-// Construye la tabla HTML de líneas del abastecimiento (periodo + bodega).
+-async function lineasHtml(admin: ReturnType<typeof createAdminClient>, periodo: string, bodegaId: number) {
++type TipoMov = "abastecer" | "devolver";
++
++// Construye la tabla HTML de líneas del movimiento (periodo + bodega + tipo).
++async function lineasHtml(
++  admin: ReturnType<typeof createAdminClient>,
++  periodo: string,
++  bodegaId: number,
++  tipoMov: TipoMov = "abastecer"
++) {
+   const { data } = await admin
+     .from("asignaciones")
+     .select("articulo, cantidad_asignada, cantidad_recibida, productos(descripcion)")
+     .eq("periodo", periodo)
+-    .eq("bodega_id", bodegaId);
++    .eq("bodega_id", bodegaId)
++    .eq("tipo", tipoMov);
+ 
+   const filas = (data ?? [])
+     .map(
+@@ -61,8 +69,13 @@ async function registrar(
+   });
+ }
+ 
+-// 1) Planeación -> Logística: hay cantidades por despachar.
+-export async function notificarLogistica(periodo: string, bodegaId: number, creadoPor?: string) {
++// 1) Planeación -> Logística: hay cantidades por despachar (o por devolver).
++export async function notificarLogistica(
++  periodo: string,
++  bodegaId: number,
++  creadoPor?: string,
++  tipoMov: TipoMov = "abastecer"
++) {
+   const admin = createAdminClient();
+   const bodega = await bodegaInfo(admin, bodegaId);
+   const { data: logistica } = await admin
+@@ -72,12 +85,18 @@ export async function notificarLogistica(periodo: string, bodegaId: number, crea
+     .eq("activo", true);
+   const to = (logistica ?? []).map((p: any) => p.email).filter(Boolean);
+ 
+-  const tabla = await lineasHtml(admin, periodo, bodegaId);
+-  const asunto = `Nuevo abastecimiento por despachar → ${bodega?.nombre} (${periodo.slice(0, 7)})`;
++  const tabla = await lineasHtml(admin, periodo, bodegaId, tipoMov);
++  const dev = tipoMov === "devolver";
++  const asunto = dev
++    ? `Nueva devolución por coordinar → ${bodega?.nombre} (${periodo.slice(0, 7)})`
++    : `Nuevo abastecimiento por despachar → ${bodega?.nombre} (${periodo.slice(0, 7)})`;
+   const cuerpo = plantilla(
+-    "Cantidades por despachar",
+-    `<p>Planeación asignó las siguientes cantidades para <b>${bodega?.nombre}</b> (periodo ${periodo.slice(0, 7)}).</p>
+-     <p>Por favor coordina el despacho y márcalo en el aplicativo cuando salga.</p>${tabla}`,
++    dev ? "Cantidades por devolver a la planta" : "Cantidades por despachar",
++    dev
++      ? `<p>Planeación solicitó <b>devolver</b> las siguientes cantidades desde <b>${bodega?.nombre}</b> hacia la planta principal (periodo ${periodo.slice(0, 7)}).</p>
++         <p>Por favor coordina la recogida y márcala en el aplicativo.</p>${tabla}`
++      : `<p>Planeación asignó las siguientes cantidades para <b>${bodega?.nombre}</b> (periodo ${periodo.slice(0, 7)}).</p>
++         <p>Por favor coordina el despacho y márcalo en el aplicativo cuando salga.</p>${tabla}`,
+     `${APP_URL}/abastecimiento`
+   );
+   const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
+@@ -85,36 +104,52 @@ export async function notificarLogistica(periodo: string, bodegaId: number, crea
+   return res;
+ }
+ 
+-// 2) Logística despacha -> Vendedores de la bodega + Jefe de bodega.
+-export async function notificarDespacho(periodo: string, bodegaId: number, creadoPor?: string) {
++// 2) Logística marca salida. Abastecer: notifica vendedores + jefe destino.
++//    Devolver: notifica planeación + jefe de la bodega que devuelve.
++export async function notificarDespacho(
++  periodo: string,
++  bodegaId: number,
++  creadoPor?: string,
++  tipoMov: TipoMov = "abastecer"
++) {
+   const admin = createAdminClient();
+   const bodega = await bodegaInfo(admin, bodegaId);
++  const dev = tipoMov === "devolver";
++  const tabla = await lineasHtml(admin, periodo, bodegaId, tipoMov);
+ 
+-  // Vendedores que cubren la bodega
+-  const { data: vb } = await admin
+-    .from("vendedor_bodegas")
+-    .select("profiles(email, activo)")
+-    .eq("bodega_id", bodegaId);
+-  const vendedores = (vb ?? [])
+-    .map((r: any) => (r.profiles?.activo ? r.profiles?.email : null))
+-    .filter(Boolean);
+-
+-  // Jefes de bodega asignados a esa bodega
+-  const { data: jefes } = await admin
+-    .from("profiles")
+-    .select("email")
+-    .eq("rol", "jefe_bodega")
+-    .eq("bodega_id", bodegaId)
+-    .eq("activo", true);
+-  const jefesEmails = (jefes ?? []).map((p: any) => p.email).filter(Boolean);
++  let to: string[];
++  if (dev) {
++    const { data: dest } = await admin
++      .from("profiles")
++      .select("email")
++      .in("rol", ["planeacion", "logistica"])
++      .eq("activo", true);
++    to = (dest ?? []).map((p: any) => p.email).filter(Boolean);
++  } else {
++    const { data: vb } = await admin
++      .from("vendedor_bodegas")
++      .select("profiles(email, activo)")
++      .eq("bodega_id", bodegaId);
++    const vendedores = (vb ?? []).map((r: any) => (r.profiles?.activo ? r.profiles?.email : null)).filter(Boolean);
++    const { data: jefes } = await admin
++      .from("profiles")
++      .select("email")
++      .eq("rol", "jefe_bodega")
++      .eq("bodega_id", bodegaId)
++      .eq("activo", true);
++    const jefesEmails = (jefes ?? []).map((p: any) => p.email).filter(Boolean);
++    to = Array.from(new Set([...vendedores, ...jefesEmails]));
++  }
+ 
+-  const to = Array.from(new Set([...vendedores, ...jefesEmails]));
+-  const tabla = await lineasHtml(admin, periodo, bodegaId);
+-  const asunto = `Producto despachado hacia ${bodega?.nombre} (${periodo.slice(0, 7)})`;
++  const asunto = dev
++    ? `Producto en devolución desde ${bodega?.nombre} → planta (${periodo.slice(0, 7)})`
++    : `Producto despachado hacia ${bodega?.nombre} (${periodo.slice(0, 7)})`;
+   const cuerpo = plantilla(
+-    "Producto en tránsito",
+-    `<p>Logística despachó producto hacia <b>${bodega?.nombre}</b> (${bodega?.ciudad ?? ""}).</p>
+-     <p>Vendedores de la zona: tengan en cuenta la próxima disponibilidad. Jefe de bodega: confirma la recepción en el aplicativo cuando llegue.</p>${tabla}`,
++    dev ? "Devolución en tránsito" : "Producto en tránsito",
++    dev
++      ? `<p>Logística recogió el producto en <b>${bodega?.nombre}</b> para devolverlo a la planta principal.</p>${tabla}`
++      : `<p>Logística despachó producto hacia <b>${bodega?.nombre}</b> (${bodega?.ciudad ?? ""}).</p>
++         <p>Vendedores de la zona: tengan en cuenta la próxima disponibilidad. Jefe de bodega: confirma la recepción en el aplicativo cuando llegue.</p>${tabla}`,
+     `${APP_URL}/abastecimiento`
+   );
+   const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
+@@ -122,10 +157,16 @@ export async function notificarDespacho(periodo: string, bodegaId: number, cread
+   return res;
+ }
+ 
+-// 3) Jefe de bodega libera -> Planeación + Logística.
+-export async function notificarLiberado(periodo: string, bodegaId: number, creadoPor?: string) {
++// 3) Cierre. Abastecer: producto liberado en la bodega. Devolver: recibido en planta.
++export async function notificarLiberado(
++  periodo: string,
++  bodegaId: number,
++  creadoPor?: string,
++  tipoMov: TipoMov = "abastecer"
++) {
+   const admin = createAdminClient();
+   const bodega = await bodegaInfo(admin, bodegaId);
++  const dev = tipoMov === "devolver";
+   const { data: dest } = await admin
+     .from("profiles")
+     .select("email")
+@@ -133,11 +174,15 @@ export async function notificarLiberado(periodo: string, bodegaId: number, cread
+     .eq("activo", true);
+   const to = (dest ?? []).map((p: any) => p.email).filter(Boolean);
+ 
+-  const asunto = `Producto recibido y liberado en ${bodega?.nombre} (${periodo.slice(0, 7)})`;
++  const asunto = dev
++    ? `Devolución recibida en planta desde ${bodega?.nombre} (${periodo.slice(0, 7)})`
++    : `Producto recibido y liberado en ${bodega?.nombre} (${periodo.slice(0, 7)})`;
+   const cuerpo = plantilla(
+-    "Producto liberado",
+-    `<p>El jefe de <b>${bodega?.nombre}</b> confirmó la recepción y liberó el producto del periodo ${periodo.slice(0, 7)}.</p>
+-     <p>El inventario de esta bodega ya puede considerarse disponible.</p>`,
++    dev ? "Devolución completada" : "Producto liberado",
++    dev
++      ? `<p>La devolución desde <b>${bodega?.nombre}</b> fue recibida en la planta principal (periodo ${periodo.slice(0, 7)}). Proceso cerrado.</p>`
++      : `<p>El jefe de <b>${bodega?.nombre}</b> confirmó la recepción y liberó el producto del periodo ${periodo.slice(0, 7)}.</p>
++         <p>El inventario de esta bodega ya puede considerarse disponible.</p>`,
+     `${APP_URL}/abastecimiento`
+   );
+   const res = await enviarCorreo({ to, subject: asunto, html: cuerpo });
+diff --git a/supabase/migrations/2026-07_devolver.sql b/supabase/migrations/2026-07_devolver.sql
+new file mode 100644
+index 0000000..2ee200a
+--- /dev/null
++++ b/supabase/migrations/2026-07_devolver.sql
+@@ -0,0 +1,55 @@
++-- =============================================================================
++--  MIGRACIÓN — Devolver como proceso (flujo igual que abastecer) + días inv.
++--  Ejecuta en el SQL Editor. Idempotente.
++-- =============================================================================
++
++-- 1. Tipo de movimiento en asignaciones: 'abastecer' (default) | 'devolver'
++alter table asignaciones add column if not exists tipo text default 'abastecer';
++update asignaciones set tipo = 'abastecer' where tipo is null;
++
++-- Permitir abastecer y devolver del mismo periodo/bodega/artículo (unicidad incluye tipo).
++alter table asignaciones drop constraint if exists asignaciones_periodo_bodega_id_articulo_key;
++drop index if exists asignaciones_uni;
++create unique index if not exists asignaciones_uni on asignaciones (periodo, bodega_id, articulo, tipo);
++
++-- 2. rpc_devolver ahora incluye días de inventario (consumo RETAIL 12 meses).
++drop function if exists rpc_devolver(int, bigint);
++create or replace function rpc_devolver(p_meses int default 8, p_bodega bigint default null)
++returns table (bodega_id bigint, bodega text, articulo text, descripcion text,
++               cantidad_inventario numeric, galones numeric, valor numeric,
++               dias_inventario numeric, ultima_venta date)
++language sql stable as $$
++  with desde as (select (date_trunc('month', current_date) - make_interval(months => p_meses))::date d),
++  movidos as (
++    select distinct bodega_id, articulo from ventas_mensuales, desde where periodo >= desde.d
++  ),
++  ult as (
++    select bodega_id, articulo, max(periodo) as mp from ventas_mensuales group by bodega_id, articulo
++  ),
++  consumo as (
++    select bodega_id, articulo, sum(cantidad)/nullif(count(distinct periodo),0) as prom_mes
++    from ventas_mensuales
++    where unidad_negocio = 'RETAIL' and periodo >= (current_date - interval '12 months')
++    group by bodega_id, articulo
++  )
++  select i.bodega_id, b.nombre, i.articulo, p.descripcion,
++    i.cantidad_inventario::numeric, i.galones::numeric, i.costo_total::numeric,
++    case when coalesce(c.prom_mes,0) > 0
++         then round((i.cantidad_inventario / c.prom_mes) * 30, 0) else null end,
++    ult.mp
++  from inventario i
++  join bodegas b on b.id = i.bodega_id and b.es_externa
++  left join productos p on p.articulo = i.articulo
++  left join movidos m on m.bodega_id = i.bodega_id and m.articulo = i.articulo
++  left join ult on ult.bodega_id = i.bodega_id and ult.articulo = i.articulo
++  left join consumo c on c.bodega_id = i.bodega_id and c.articulo = i.articulo
++  where i.fecha_snapshot = (select max(fecha_snapshot) from inventario)
++    and i.cantidad_inventario > 0
++    and m.articulo is null
++    and (p_bodega is null or i.bodega_id = p_bodega)
++  order by i.costo_total desc;
++$$;
++
++-- =============================================================================
++--  FIN
++-- =============================================================================
+-- 
+2.43.0
+

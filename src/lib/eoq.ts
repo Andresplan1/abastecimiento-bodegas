@@ -121,6 +121,34 @@ export async function generarEoqWorkbook(): Promise<EoqResult> {
     }
   }
 
+  // Ciudades de entrega asignadas a cada bodega (bodega_id -> set de ciudad_norm).
+  const ciudadesByBodega = new Map<number, Set<string>>();
+  {
+    const { data } = await admin.from("bodega_ciudades").select("bodega_id, ciudad_norm");
+    for (const r of (data ?? []) as any[]) {
+      const id = Number(r.bodega_id);
+      if (!ciudadesByBodega.has(id)) ciudadesByBodega.set(id, new Set());
+      ciudadesByBodega.get(id)!.add(String(r.ciudad_norm));
+    }
+  }
+
+  // Ventas por ciudad de entrega (para las bodegas de despacho que tienen ciudades).
+  const ventasCiudad: any[] = [];
+  if (ciudadesByBodega.size > 0) {
+    let desde = 0;
+    for (;;) {
+      const { data, error } = await admin
+        .from("ventas_ciudad")
+        .select("periodo, ciudad_norm, articulo, cantidad")
+        .range(desde, desde + 999);
+      if (error) throw new Error(error.message);
+      const lote = data ?? [];
+      ventasCiudad.push(...lote);
+      if (lote.length < 1000) break;
+      desde += 1000;
+    }
+  }
+
   // Descripciones de respaldo desde productos.
   const descByArt = new Map<string, string>();
   {
@@ -134,8 +162,14 @@ export async function generarEoqWorkbook(): Promise<EoqResult> {
     }
   }
 
-  // Conjunto global de meses (histórico, orden ascendente).
-  const meses = Array.from(new Set(ventas.map((v) => String(v.periodo).slice(0, 10)))).sort();
+  // Conjunto global de meses (histórico, orden ascendente): incluye los meses
+  // de ventas por bodega y los de ventas por ciudad (por si difieren).
+  const meses = Array.from(
+    new Set([
+      ...ventas.map((v) => String(v.periodo).slice(0, 10)),
+      ...ventasCiudad.map((v) => String(v.periodo).slice(0, 10)),
+    ])
+  ).sort();
 
   // Indexar ventas: codigo -> articulo -> { periodo -> cantidad }, y descripcion.
   const porBodega = new Map<string, Map<string, { desc: string; m: Map<string, number> }>>();
@@ -146,6 +180,35 @@ export async function generarEoqWorkbook(): Promise<EoqResult> {
     const art = String(v.articulo).trim();
     if (!arts.has(art)) arts.set(art, { desc: v.descripcion || descByArt.get(art) || "", m: new Map() });
     arts.get(art)!.m.set(String(v.periodo).slice(0, 10), Number(v.cantidad || 0));
+  }
+
+  // Indexar ventas por ciudad para las bodegas de despacho: bodega_id ->
+  // articulo -> { periodo -> cantidad } (suma de las ciudades asignadas).
+  const porBodegaCiudad = new Map<number, Map<string, { desc: string; m: Map<string, number> }>>();
+  if (ventasCiudad.length > 0 && ciudadesByBodega.size > 0) {
+    // Mapa inverso: ciudad_norm -> lista de bodega_id que la tienen asignada.
+    const bodegasPorCiudad = new Map<string, number[]>();
+    for (const [bid, set] of ciudadesByBodega) {
+      for (const cn of set) {
+        if (!bodegasPorCiudad.has(cn)) bodegasPorCiudad.set(cn, []);
+        bodegasPorCiudad.get(cn)!.push(bid);
+      }
+    }
+    for (const v of ventasCiudad) {
+      const cn = String(v.ciudad_norm);
+      const bids = bodegasPorCiudad.get(cn);
+      if (!bids) continue;
+      const art = String(v.articulo).trim();
+      const per = String(v.periodo).slice(0, 10);
+      const cant = Number(v.cantidad || 0);
+      for (const bid of bids) {
+        if (!porBodegaCiudad.has(bid)) porBodegaCiudad.set(bid, new Map());
+        const arts = porBodegaCiudad.get(bid)!;
+        if (!arts.has(art)) arts.set(art, { desc: descByArt.get(art) || "", m: new Map() });
+        const rec = arts.get(art)!;
+        rec.m.set(per, (rec.m.get(per) ?? 0) + cant);
+      }
+    }
   }
 
   const wb = new ExcelJS.Workbook();
@@ -188,8 +251,12 @@ export async function generarEoqWorkbook(): Promise<EoqResult> {
   const idx = wb.addWorksheet("Índice", { properties: { tabColor: { argb: ROJO } } });
 
   for (const b of bodegas) {
-    const arts = porBodega.get(b.codigo) ?? new Map();
     const bodId = idByCodigo.get(b.codigo);
+    // Si la bodega tiene ciudades de entrega asignadas, su consumo se toma de
+    // las ventas a esas ciudades; si no, de las ventas por su código de bodega.
+    const tieneCiudades = bodId != null && (ciudadesByBodega.get(bodId)?.size ?? 0) > 0;
+    const arts =
+      (tieneCiudades ? porBodegaCiudad.get(bodId!) : porBodega.get(b.codigo)) ?? new Map();
     // SKUs = unión de los que tienen ventas + los que tienen inventario en la bodega.
     const skuSet = new Set<string>(arts.keys());
     if (bodId != null) {
@@ -205,7 +272,9 @@ export async function generarEoqWorkbook(): Promise<EoqResult> {
     // Fila 1: título.
     ws.mergeCells(1, 1, 1, Math.max(cCUANTO, 3));
     const t = ws.getCell(1, 1);
-    t.value = `MODELO EOQ · ${b.nombre} — ventas despachadas por mes (cantidad)`;
+    t.value = `MODELO EOQ · ${b.nombre} — ${
+      tieneCiudades ? "ventas por ciudad de entrega" : "ventas despachadas"
+    } por mes (cantidad)`;
     t.font = { bold: true, size: 13, color: { argb: MORADO } };
 
     // Fila 3: encabezados.
