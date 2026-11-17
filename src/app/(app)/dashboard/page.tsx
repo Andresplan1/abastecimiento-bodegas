@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { getProfile } from "@/lib/auth";
 import { Kpi, SectionCard } from "@/components/ui";
 import { Dona, DonaMulti, BarrasDespachosMes, BarrasBodegas, LineaPorc, BarrasApiladasABC } from "@/components/charts";
 import { ABC_COLORS, ABC_ORDEN } from "@/lib/abc";
@@ -87,12 +88,9 @@ export default async function ResumenPage({
 
   const canalesList = (canales.data ?? []).map((c: any) => c.canal);
 
-  const { data: { user } } = await supabase.auth.getUser();
-  let esAdmin = false;
-  if (user) {
-    const { data: perfil } = await supabase.from("profiles").select("rol").eq("id", user.id).single();
-    esAdmin = perfil?.rol === "admin";
-  }
+  // Usa el rol EFECTIVO (respeta "ver como" del admin) para mostrar u ocultar acciones de admin.
+  const perfilEf = await getProfile();
+  const esAdmin = perfilEf?.rol === "admin";
   const { data: syncD } = await supabase
     .from("sync_log")
     .select("created_at, exito, error")

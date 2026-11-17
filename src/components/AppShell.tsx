@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import type { Profile, Rol } from "@/lib/types";
 import { ROLES } from "@/lib/types";
-import { signOut } from "@/app/(app)/actions";
+import { signOut, setPreviewRol } from "@/app/(app)/actions";
 import Icono from "./Icono";
 
 interface Item {
@@ -57,15 +57,21 @@ const PERFIL: Item = { href: "/perfil", label: "Mi perfil", icon: "settings", ro
 
 export default function AppShell({
   profile,
+  realRol,
+  previewRol,
   children,
 }: {
   profile: Profile;
+  realRol?: Rol;
+  previewRol?: Rol | null;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [deskCollapsed, setDeskCollapsed] = useState(false);
   const rolLabel = ROLES.find((r) => r.value === profile.rol)?.label ?? profile.rol;
+  const esAdminReal = realRol === "admin";
+  const previewLabel = previewRol ? ROLES.find((r) => r.value === previewRol)?.label ?? previewRol : null;
 
   const gruposVis = GRUPOS.map((g) => ({
     ...g,
@@ -105,7 +111,40 @@ export default function AppShell({
           <p className="font-bold text-base tracking-[-0.01em]">Abastecimiento</p>
           <p className="text-xs text-white/65">Bodegas externas · Prolub</p>
         </div>
+
+        {/* Ver como… (solo administrador real) */}
+        {esAdminReal && (
+          <form action={setPreviewRol} className="ml-auto flex items-center gap-2">
+            <span className="hidden sm:inline text-sm text-white/70">Ver como</span>
+            <select
+              name="rol"
+              defaultValue={previewRol ?? ""}
+              onChange={(e) => e.currentTarget.form?.requestSubmit()}
+              aria-label="Ver la aplicación como otro rol"
+              className="rounded-lg bg-white/10 text-white text-sm font-medium px-2.5 py-1.5 border border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 [&>option]:text-gray-900"
+            >
+              <option value="">Administrador (tú)</option>
+              {ROLES.filter((r) => r.value !== "admin").map((r) => (
+                <option key={r.value} value={r.value}>{r.label}</option>
+              ))}
+            </select>
+          </form>
+        )}
       </header>
+
+      {/* Aviso de modo prueba: el admin está viendo la app como otro rol. */}
+      {esAdminReal && previewRol && (
+        <div className="bg-rojo/10 border-b border-rojo/25 text-rojo-dark px-4 py-2 flex items-center justify-center gap-3 text-sm">
+          <Icono name="search" className="w-4 h-4" />
+          <span>
+            Modo prueba: estás viendo la app como <b>{previewLabel}</b>. Los datos siguen siendo los tuyos (admin).
+          </span>
+          <form action={setPreviewRol}>
+            <input type="hidden" name="rol" value="" />
+            <button className="font-semibold underline underline-offset-2 hover:no-underline">Volver a administrador</button>
+          </form>
+        </div>
+      )}
 
       <div className="flex flex-1 min-h-0">
         {/* Fondo oscuro en móvil */}
