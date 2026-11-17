@@ -46,13 +46,26 @@ export default async function ResumenPage({
   const anioActual = new Date().getFullYear();
   const anios = [anioActual, anioActual - 1];
 
+  // La gráfica "Despachos por mes" muestra siempre el AÑO completo, aunque haya
+  // un mes seleccionado (si no, saldría una sola barra).
+  const desdeMensual = anio ? `${anio}-01-01` : null;
+  const hastaMensual = anio ? `${anio}-12-01` : null;
+
+  // Motivos: mismo criterio que la pestaña "Motivos de despacho" (fecha diaria,
+  // 'hasta' a fin de mes / fin de año) para que los valores coincidan.
+  const hastaMotivos = anio
+    ? mes
+      ? `${anio}-${String(mes).padStart(2, "0")}-${String(new Date(anio, mes, 0).getDate()).padStart(2, "0")}`
+      : `${anio}-12-31`
+    : null;
+
   const [split, mensual, porOrigen, canales, valorInv, motivos, invAbc] = await Promise.all([
     supabase.rpc("rpc_dreales_split", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
-    supabase.rpc("rpc_dreales_mensual", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
+    supabase.rpc("rpc_dreales_mensual", { p_canal: pCanal, p_desde: desdeMensual, p_hasta: hastaMensual, p_ciudad: pCiudad }),
     supabase.rpc("rpc_dreales_por_origen", { p_canal: pCanal, p_desde: desde, p_hasta: hasta, p_ciudad: pCiudad }),
     supabase.rpc("rpc_dreales_canales", {}),
     supabase.rpc("rpc_valor_inventario_externas", {}),
-    supabase.rpc("rpc_motivos_resumen", { p_bodega: bodegaId, p_desde: desde, p_hasta: hasta }),
+    supabase.rpc("rpc_motivos_ibague_resumen", { p_desde: desde, p_hasta: hastaMotivos, p_solo_retail: false, p_canal: pCanal, p_bodega: bodegaId }),
     supabase.rpc("rpc_inventario_abc", { p_bodega: bodegaId }),
   ]);
 
@@ -94,14 +107,41 @@ export default async function ResumenPage({
     .forEach((r: any) => invPorBodega.set(r.bodega_id, { nombre: r.nombre, valor: Number(r.valor) }));
   const valorInvTotal = Array.from(invPorBodega.values()).reduce((a, b) => a + b.valor, 0);
 
-  const motivosData = (motivos.data ?? []).map((m: any) => ({ name: m.motivo, value: Number(m.n) }));
+  // Motivos de despacho desde Ibagué — el conteo es por PEDIDOS (remisiones), no por SKU.
+  const ETIQUETA_MOTIVO: Record<number, string> = {
+    1: "Faltaba producto en la bodega externa",
+    2: "No se revisó inventario por el Comercial",
+    3: "Cliente Exclusivo",
+  };
+  const motivosData = (motivos.data ?? []).map((m: any) => ({
+    name: ETIQUETA_MOTIVO[Number(m.motivo)] ?? m.motivo_txt ?? `Motivo ${m.motivo}`,
+    value: Number(m.remisiones),
+  }));
   const totalMotivos = motivosData.reduce((a: number, m: any) => a + m.value, 0);
+
+  // Serie mensual: si hay un año seleccionado, rellena los 12 meses (ene–dic)
+  // aunque algún mes no tenga datos, para que la gráfica muestre todos.
+  const mensualRaw = (mensual.data ?? []) as any[];
+  let mensualData = mensualRaw;
+  if (anio) {
+    const byP = new Map(mensualRaw.map((r: any) => [String(r.periodo).slice(0, 10), r]));
+    mensualData = Array.from({ length: 12 }, (_, i) => {
+      const mm = String(i + 1).padStart(2, "0");
+      const key = `${anio}-${mm}-01`;
+      const r = byP.get(key);
+      return {
+        periodo: key,
+        desp_externa: Number(r?.desp_externa ?? 0),
+        desp_ibague: Number(r?.desp_ibague ?? 0),
+      };
+    });
+  }
 
   // Despachos por bodega externa (barras) y tendencia mensual del % externas (línea)
   const barrasBodega = (porOrigen.data ?? [])
     .filter((r: any) => r.tipo_origen === "ext")
     .map((r: any) => ({ nombre: r.origen, valor: Number(r.num_despachos) }));
-  const trendPct = (mensual.data ?? []).map((r: any) => {
+  const trendPct = mensualData.map((r: any) => {
     const e = Number(r.desp_externa);
     const t = e + Number(r.desp_ibague);
     return { periodo: r.periodo, pct: t > 0 ? Math.round((e / t) * 1000) / 10 : 0 };
@@ -129,11 +169,14 @@ export default async function ResumenPage({
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
-        <p className="text-sm text-gray-500 max-w-2xl">
-          Indicadores para dirección con <b>datos reales de despacho</b>: número de envíos desde bodegas externas
-          vs. Planta Ibagué. Canal: <b>{canalSel === "TODOS" ? "todos" : canalSel}</b> · Bodega:{" "}
-          <b>{bodegaSel ? bodegaSel.nombre : "todas"}</b> · {periodoTxt}.
-        </p>
+        <div>
+          <h1 className="page-title">Resumen de abastecimiento</h1>
+          <p className="page-desc">
+            Datos reales de despacho: cuántos envíos salieron de las bodegas externas y cuántos de Planta Ibagué.
+            Canal <b>{canalSel === "TODOS" ? "todos" : canalSel}</b>, bodega{" "}
+            <b>{bodegaSel ? bodegaSel.nombre : "todas"}</b>, {periodoTxt}.
+          </p>
+        </div>
         <DashFiltros canales={canalesList} bodegas={bodegas} anios={anios} />
       </div>
 
@@ -154,10 +197,10 @@ export default async function ResumenPage({
             titulo="Despachos por mes"
             desc="Envíos mensuales desde bodegas externas (rojo) y Planta Ibagué (morado). El número sobre cada barra es el total del mes."
           >
-            <BarrasDespachosMes data={(mensual.data ?? []) as any} />
+            <BarrasDespachosMes data={mensualData as any} />
           </SectionCard>
         </div>
-        <SectionCard titulo="Reparto de despachos" desc="Del total de envíos, cuántos salieron de externas vs Ibagué.">
+        <SectionCard titulo="Reparto de despachos" desc="Del total de envíos, cuántos salieron de externas vs Ibagué." destacado>
           <Dona externa={dExt} ibague={dIba} />
         </SectionCard>
       </div>
@@ -200,12 +243,19 @@ export default async function ResumenPage({
         </div>
         <SectionCard
           titulo="% de motivos de no despacho"
-          desc="Distribución de los motivos registrados por los que no se despachó desde la bodega externa."
+          desc="Por qué se despachó desde Ibagué y no desde la bodega externa. El % es por pedidos (remisiones)."
         >
           {totalMotivos === 0 ? (
-            <p className="text-sm text-gray-500">Aún no hay motivos registrados. Regístralos en la pestaña “Motivos de no despacho”.</p>
+            <p className="text-sm text-gray-500">
+              Aún no hay pedidos clasificados. Ejecuta las migraciones de motivos y sincroniza ventas.
+            </p>
           ) : (
-            <DonaMulti data={motivosData} />
+            <>
+              <DonaMulti data={motivosData} />
+              <p className="text-xs text-gray-500 text-center mt-2">
+                {totalMotivos.toLocaleString("es-CO")} pedidos revisados
+              </p>
+            </>
           )}
         </SectionCard>
       </div>

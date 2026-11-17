@@ -16,6 +16,8 @@ export default async function InventarioPage({
 }) {
   const profile = await requireProfile();
   const supabase = createClient();
+  // El rol comercial (vendedor) no ve costos, solo cantidades.
+  const esComercial = profile.rol === "vendedor";
 
   const { data: bodegasData } = await supabase.from("bodegas").select("*").order("nombre");
   const bodegas = (bodegasData ?? []) as Bodega[];
@@ -34,12 +36,15 @@ export default async function InventarioPage({
     .limit(1);
   const fecha = fechaData?.[0]?.fecha_snapshot ?? new Date().toISOString().slice(0, 10);
 
-  const { data: costoData } = await supabase
-    .from("inventario")
-    .select("costo_total")
-    .eq("bodega_id", bodegaId)
-    .eq("fecha_snapshot", fecha);
-  const valorTotal = (costoData ?? []).reduce((a: number, r: any) => a + Number(r.costo_total ?? 0), 0);
+  let valorTotal = 0;
+  if (!esComercial) {
+    const { data: costoData } = await supabase
+      .from("inventario")
+      .select("costo_total")
+      .eq("bodega_id", bodegaId)
+      .eq("fecha_snapshot", fecha);
+    valorTotal = (costoData ?? []).reduce((a: number, r: any) => a + Number(r.costo_total ?? 0), 0);
+  }
 
   const bajoStock = filas.filter((f) => f.dias_inventario !== null && f.dias_inventario < 15).length;
 
@@ -98,11 +103,19 @@ export default async function InventarioPage({
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Kpi titulo="Productos con inventario" valor={num(filas.length)} />
         <Kpi titulo="Unidades disponibles" valor={num(filas.reduce((a, f) => a + Number(f.cantidad_inventario), 0))} />
-        <Kpi titulo="Valor del inventario" valor={money(valorTotal)} />
+        {!esComercial && <Kpi titulo="Valor del inventario" valor={money(valorTotal)} />}
         <Kpi titulo="Productos < 15 días" valor={num(bajoStock)} color="text-red-600" />
       </div>
 
       <SectionCard titulo="Detalle por producto">
+        <div className="mb-3">
+          <Link
+            href={`/inventario/historico?bodega=${bodegaId}`}
+            className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:underline"
+          >
+            📅 Ver histórico diario por producto
+          </Link>
+        </div>
         <InventarioTabla filas={filas} editable={false} fecha={fecha} />
       </SectionCard>
     </div>

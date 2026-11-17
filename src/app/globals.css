@@ -3,12 +3,12 @@
 @tailwind utilities;
 
 :root {
-  --bg: #f4f6f8;
+  --bg: #f4f5f8;
 }
 
-/* Base más grande y legible para todo el aplicativo (usuarios mayores). */
+/* Base legible para público de edades mixtas, un punto más nítida que antes. */
 html {
-  font-size: 18px;
+  font-size: 17px;
 }
 
 html,
@@ -16,56 +16,92 @@ body {
   background: var(--bg);
   color: #111827;
   line-height: 1.6;
+  font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Las cifras de datos se alinean en columnas (tablero de control). */
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Código real (SKU, remisión): monoespaciado porque codifica algo. */
+.codigo {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.82em;
+  letter-spacing: -0.01em;
+  color: #4b5563;
 }
 
 @layer components {
+  /* Tarjeta plana por defecto; .card-raised para el módulo principal. */
   .card {
-    @apply bg-white rounded-2xl border border-gray-200 shadow-sm;
+    @apply bg-white rounded-xl border border-linea shadow-card;
+  }
+  .card-raised {
+    @apply bg-white rounded-xl border border-linea shadow-raised;
   }
 
-  /* Botones grandes, con buen contraste y área de clic cómoda. */
+  /* Encabezado estándar de pantalla. */
+  .page-title {
+    @apply text-[1.5rem] font-bold text-tinta tracking-[-0.01em];
+  }
+  .page-desc {
+    @apply text-base text-gray-500 mt-1 max-w-2xl;
+  }
+
+  /* Botones: área de clic cómoda, foco visible. */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-base font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-base font-semibold transition
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-1
+      disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-primary {
-    @apply btn bg-brand text-white hover:bg-brand-dark shadow-sm;
+    @apply btn bg-brand text-white hover:bg-brand-dark shadow-card;
   }
   .btn-ghost {
-    @apply btn border-2 border-gray-300 text-gray-700 bg-white hover:bg-gray-50;
+    @apply btn border border-gray-300 text-gray-700 bg-white hover:bg-gray-50;
   }
-  /* Botón extra grande para la acción principal de cada pantalla. */
   .btn-lg {
-    @apply btn text-lg px-7 py-4 rounded-2xl;
+    @apply btn text-lg px-7 py-3.5 rounded-xl;
   }
   .btn-primary-lg {
-    @apply btn-lg bg-brand text-white hover:bg-brand-dark shadow;
+    @apply btn-lg bg-brand text-white hover:bg-brand-dark shadow-card;
   }
 
   .input {
-    @apply w-full rounded-xl border-2 border-gray-300 px-4 py-3 text-base focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30;
+    @apply w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-base
+      focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25;
   }
   .label {
-    @apply block text-base font-semibold text-gray-700 mb-1.5;
+    @apply block text-[0.82rem] font-semibold text-gray-600 mb-1;
   }
   .badge {
-    @apply inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold;
+    @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-sm font-semibold;
   }
 
-  /* Cuadro de ayuda: explica en palabras simples qué se hace en la pantalla. */
+  /* Cuadro de ayuda: qué es esta pantalla y qué hacer (se conserva, refinado). */
   .ayuda {
-    @apply flex items-start gap-3 rounded-2xl border-2 border-brand/20 bg-brand/5 p-4 text-base text-gray-700;
+    @apply flex items-start gap-3 rounded-xl border border-brand/15 bg-brand-tint/60 p-4 text-base text-gray-700;
   }
   .ayuda-titulo {
     @apply font-bold text-brand;
   }
 
-  /* Paso numerado (para guiar "qué sigue"). */
+  /* Paso numerado (guía "qué sigue") — solo cuando hay una secuencia real. */
   .paso-num {
-    @apply flex-none grid place-items-center w-9 h-9 rounded-full bg-brand text-white font-bold text-base;
+    @apply flex-none grid place-items-center w-8 h-8 rounded-full bg-brand text-white font-bold text-base tnum;
+  }
+
+  /* Rótulo de grupo en el menú lateral (minúscula, sutil). */
+  .nav-group {
+    @apply px-3 pt-5 pb-1.5 text-[0.78rem] font-semibold text-white/45;
   }
 }
 
-/* Impresión: mostrar solo el área marcada como .printable (p. ej. el resumen del pedido) */
+/* Impresión: solo el área .printable (p. ej. el resumen del pedido). */
 @media print {
   html {
     font-size: 15px;

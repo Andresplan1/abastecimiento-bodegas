@@ -1,17 +1,22 @@
 -- =============================================================================
---  SEED — Ciudades de entrega de la bodega OL&T Bogotá.
---  Ejecuta DESPUÉS de 2026-09_ciudades_entrega.sql.
---  Es idempotente: puedes correrlo varias veces sin duplicar ciudades.
---  Busca la bodega OL&T Bogotá por nombre; si no la encuentra, no inserta nada
---  (revisa el NOMBRE de la bodega en la tabla "bodegas").
+--  SEED — Ciudades de entrega de OL&T Bogotá (normalización v2).
+--  Ejecuta DESPUÉS de 2026-09_ciudades_entrega.sql. Idempotente.
+--  Usa la MISMA normalización nueva del aplicativo (une Bogotá, quita el
+--  departamento pegado, corrige typos). Primero limpia las ciudades viejas de
+--  OL&T Bogotá para no dejar normalizaciones anteriores (p.ej. GANCHACIPA).
 -- =============================================================================
 
 with b as (
   select id from bodegas
-  where es_externa = true
-    and upper(nombre) like '%OL%T%BOGOT%'
-  order by id
-  limit 1
+  where es_externa = true and upper(nombre) like '%OL%T%BOGOT%'
+  order by id limit 1
+)
+delete from bodega_ciudades where bodega_id = (select id from b);
+
+with b as (
+  select id from bodegas
+  where es_externa = true and upper(nombre) like '%OL%T%BOGOT%'
+  order by id limit 1
 )
 insert into bodega_ciudades (bodega_id, ciudad, ciudad_norm)
 select (select id from b), v.ciudad, v.ciudad_norm
@@ -48,7 +53,7 @@ from (values
   ('CHOACHI','CHOACHI'),
   ('CHOCONTA','CHOCONTA'),
   ('CIENAGA','CIENAGA'),
-  ('COELLA','COELLA'),
+  ('COELLA','COELLO'),
   ('COGUA','COGUA'),
   ('CORDOBA','CORDOBA'),
   ('CORDOBITA','CORDOBITA'),
@@ -70,7 +75,7 @@ from (values
   ('FLORENCIA','FLORENCIA'),
   ('FUNZA','FUNZA'),
   ('FUSAGASUGA','FUSAGASUGA'),
-  ('GANCHACIPA','GANCHACIPA'),
+  ('GANCHACIPA','GACHANCIPA'),
   ('GAIRA','GAIRA'),
   ('GIRARDOT','GIRARDOT'),
   ('GIRARDOTA','GIRARDOTA'),
@@ -153,9 +158,7 @@ from (values
 where (select id from b) is not null
 on conflict (bodega_id, ciudad_norm) do nothing;
 
--- Verificación: cuántas ciudades quedaron asignadas a OL&T Bogotá.
 select bo.nombre, count(*) as ciudades
-from bodega_ciudades bc
-join bodegas bo on bo.id = bc.bodega_id
+from bodega_ciudades bc join bodegas bo on bo.id = bc.bodega_id
 where upper(bo.nombre) like '%OL%T%BOGOT%'
 group by bo.nombre;

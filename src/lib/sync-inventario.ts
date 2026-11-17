@@ -3,6 +3,7 @@ import ExcelJS from "exceljs";
 import { Readable } from "node:stream";
 import { createAdminClient } from "@/lib/supabase/server";
 import { normCiudad } from "@/lib/norm";
+import { autoAsignarCiudades } from "@/lib/auto-ciudades";
 
 // Mapeo del código de bodega del archivo de inventario -> código de bodega del sistema.
 const MAP: Record<string, string> = {
@@ -118,6 +119,166 @@ async function descargarPorId(fileId: string): Promise<{ nombre: string; buf: Bu
     buf = Buffer.from(dl.data as ArrayBuffer);
   }
   return { nombre: meta.data.name || "despachos.xlsx", buf };
+}
+
+// Extrae una fecha YYYY-MM-DD del nombre del archivo (histórico de inventario).
+// Reconoce 2024-01-15, 2024_01_15, 20240115, 15-01-2024, 15/01/2024, etc.
+function fechaDeNombre(nombre: string): string | null {
+  const s = String(nombre || "");
+  let m = s.match(/(20\d{2})[-_.\/ ]?(\d{2})[-_.\/ ]?(\d{2})/); // AAAA MM DD
+  if (m) {
+    const y = m[1], mo = m[2], d = m[3];
+    if (+mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31) return `${y}-${mo}-${d}`;
+  }
+  m = s.match(/(\d{2})[-_.\/ ](\d{2})[-_.\/ ](20\d{2})/); // DD MM AAAA
+  if (m) {
+    const d = m[1], mo = m[2], y = m[3];
+    if (+mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31) return `${y}-${mo}-${d}`;
+  }
+  return null;
+}
+
+// Importa el HISTÓRICO de inventarios diarios de la carpeta de Drive, por lotes.
+// Cada archivo se guarda como una foto (fecha_snapshot) sacada de su nombre.
+// Solo carga las bodegas externas (es lo que se necesita para los motivos).
+export async function importarInventarioHistorico(
+  skip = 0,
+  take = 10
+): Promise<{
+  ok: boolean;
+  total: number;
+  procesados: number;
+  siguiente_skip: number | null;
+  detalle: any[];
+}> {
+  const admin = createAdminClient();
+  const folderId = process.env.DRIVE_FOLDER_ID;
+  if (!folderId) throw new Error("Falta DRIVE_FOLDER_ID");
+  const drive = driveClient();
+
+  // Listar TODOS los archivos de inventario de la carpeta (paginado).
+  const all: any[] = [];
+  let pageToken: string | undefined;
+  do {
+    const list = await drive.files.list({
+      q: `'${folderId}' in parents and trashed=false`,
+      orderBy: "name",
+      fields: "nextPageToken, files(id,name,mimeType,modifiedTime)",
+      pageSize: 200,
+      pageToken,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+    });
+    for (const f of list.data.files ?? []) {
+      const mt = f.mimeType || "";
+      const n = (f.name || "").toLowerCase();
+      if (
+        mt === "application/vnd.google-apps.spreadsheet" ||
+        mt === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+        mt === "application/vnd.ms-excel.sheet.macroEnabled.12" ||
+        n.endsWith(".xlsx") ||
+        n.endsWith(".xlsm")
+      )
+        all.push(f);
+    }
+    pageToken = (list.data as any).nextPageToken || undefined;
+  } while (pageToken);
+  all.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  const total = all.length;
+  const lote = all.slice(skip, skip + take);
+
+  const { data: bodegas } = await admin.from("bodegas").select("id, codigo");
+  const idByCode: Record<string, number> = {};
+  const extIds: number[] = [];
+  (bodegas ?? []).forEach((b: any) => {
+    idByCode[b.codigo] = b.id;
+    if (CODIGOS_EXTERNOS.has(b.codigo)) extIds.push(b.id);
+  });
+
+  const detalle: any[] = [];
+
+  for (const f of lote) {
+    try {
+      let fecha = fechaDeNombre(f.name || "");
+      let fuente = "nombre";
+      if (!fecha) {
+        fecha = String(f.modifiedTime || "").slice(0, 10) || null;
+        fuente = "modificado";
+      }
+      if (!fecha) {
+        detalle.push({ archivo: f.name, error: "no se pudo determinar la fecha" });
+        continue;
+      }
+      const { buf } = await descargarPorId(f.id);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(buf as any);
+      const ws = wb.getWorksheet(SHEET) ?? wb.worksheets[0];
+      if (!ws) {
+        detalle.push({ archivo: f.name, fecha, error: "sin hoja legible" });
+        continue;
+      }
+      const headers: string[] = [];
+      ws.getRow(1).eachCell({ includeEmpty: true }, (c, col) => (headers[col] = String(c.value ?? "").trim()));
+      const inv = new Map<string, any>();
+      const prodFile = new Map<string, string | null>(); // SKUs de ESTE archivo (para la FK)
+      ws.eachRow((row, rn) => {
+        if (rn === 1) return;
+        const o: any = {};
+        row.eachCell({ includeEmpty: true }, (c, col) => {
+          let v: any = c.value;
+          if (v && typeof v === "object" && "result" in v) v = (v as any).result;
+          if (v && typeof v === "object" && "text" in v) v = (v as any).text;
+          o[headers[col]] = v;
+        });
+        const codeArch = String(o["Bodega"] ?? "").trim();
+        const codigo = MAP[codeArch];
+        if (!codigo || !CODIGOS_EXTERNOS.has(codigo)) return;
+        const articulo = String(o["Artículo"] ?? o["Articulo"] ?? "").trim();
+        if (!articulo) return;
+        const bid = idByCode[codigo];
+        if (!bid) return;
+        const desc = o["Descripcion"] ?? o["Descripción"] ?? null;
+        const prev = prodFile.get(articulo);
+        if (!prodFile.has(articulo) || (!prev && desc)) prodFile.set(articulo, desc ? String(desc) : null);
+        const k = `${bid}|${articulo}`;
+        const cur = inv.get(k) ?? {
+          fecha_snapshot: fecha,
+          bodega_id: bid,
+          articulo,
+          cantidad_inventario: 0,
+          cantidad_disponible: 0,
+          galones: 0,
+          costo_total: 0,
+        };
+        cur.cantidad_inventario += nnum(o["Cantidad Inventario"]);
+        cur.cantidad_disponible += nnum(o["Cantidad Inv Disponible"]);
+        cur.galones += nnum(o["Galones"]);
+        cur.costo_total += nnum(o["Costo Total"]);
+        inv.set(k, cur);
+      });
+      const rows = Array.from(inv.values());
+      // Asegura los productos (FK) de ESTE archivo ANTES de insertar su inventario.
+      const prodsFile = Array.from(prodFile.entries()).map(([articulo, descripcion]) => ({ articulo, descripcion }));
+      for (let i = 0; i < prodsFile.length; i += 500) {
+        const { error } = await admin.from("productos").upsert(prodsFile.slice(i, i + 500), { onConflict: "articulo" });
+        if (error) throw new Error(`productos: ${error.message}`);
+      }
+      // Reemplaza solo las bodegas externas de esa fecha (no toca el snapshot completo del día de hoy).
+      if (extIds.length > 0) {
+        await admin.from("inventario").delete().eq("fecha_snapshot", fecha).in("bodega_id", extIds);
+      }
+      for (let i = 0; i < rows.length; i += 500) {
+        const { error } = await admin.from("inventario").insert(rows.slice(i, i + 500));
+        if (error) throw new Error(error.message);
+      }
+      detalle.push({ archivo: f.name, fecha, fuente, filas: rows.length });
+    } catch (e: any) {
+      detalle.push({ archivo: f.name, error: e?.message ?? "error" });
+    }
+  }
+
+  const siguiente = skip + take < total ? skip + take : null;
+  return { ok: true, total, procesados: lote.length, siguiente_skip: siguiente, detalle };
 }
 
 async function filasDeHoja(buf: Buffer, nombreHoja: string): Promise<any[]> {
@@ -382,6 +543,13 @@ export async function sincronizarDespachos(): Promise<SyncResult> {
       const { error } = await admin.from("despachos_detalle").insert(detalle.slice(i, i + 1000));
       if (error) throw new Error(`despachos_detalle: ${error.message}`);
     }
+    // Mantiene al día las ciudades de entrega por bodega (aditivo, no borra
+    // asignaciones manuales). Si falla, no debe tumbar la sincronización.
+    try {
+      await autoAsignarCiudades(admin);
+    } catch (e) {
+      console.error("autoAsignarCiudades:", e);
+    }
     await admin.from("sync_log").insert({
       fuente: "drive-despachos",
       archivo: nombre,
@@ -500,6 +668,11 @@ export async function sincronizarVentas(): Promise<SyncResult> {
       "MUNICIPIO": "CIUDAD",
       "MUNICIPIO ENTREGA": "CIUDAD",
       "DESTINO": "CIUDAD",
+      // Para la revisión de motivos (despacho desde Ibagué vs bodega externa).
+      "REMISION": "REMISION",
+      "NUMERO REMISION": "REMISION",
+      "NOMBRE BODEGA": "BODEGA_NOMBRE",
+      "NIT": "NIT",
     };
     function detectar(values: any[]): Record<string, number> | null {
       const map: Record<string, number> = {};
@@ -515,6 +688,7 @@ export async function sincronizarVentas(): Promise<SyncResult> {
     const agg = new Map<string, any>();
     const aggCli = new Map<string, any>(); // por periodo|codigo|articulo|cliente
     const aggCiudad = new Map<string, any>(); // por periodo|ciudad_norm|articulo (consumo por ciudad de entrega)
+    const aggLineas = new Map<string, any>(); // por periodo|pv|articulo|bodega_nombre (detalle de remisión para motivos)
     let col: Record<string, number> | null = null;
 
     const reader = new (ExcelJS as any).stream.xlsx.WorkbookReader(Readable.from(buf), {
@@ -539,29 +713,67 @@ export async function sincronizarVentas(): Promise<SyncResult> {
         const articulo = celTexto(values[localCol.ARTICULO]).trim();
         if (!articulo) continue;
 
+        // Variables compartidas de la línea.
+        const ciudad = localCol.CIUDAD ? celTexto(values[localCol.CIUDAD]).trim() : "";
+        const ciudad_norm = normCiudad(ciudad);
+        const cant = nnum(values[localCol.CANTIDAD]);
+        const gal = localCol.GALONES ? nnum(values[localCol.GALONES]) : 0;
+        const unidad = localCol.UNIDAD ? celTexto(values[localCol.UNIDAD]).toUpperCase() : "";
+        const esRetail = unidad.includes("RETAIL");
+        const bod = celTexto(values[localCol.BODEGA]).trim();
+
         // Consumo por CIUDAD DE ENTREGA: se acumula para TODAS las ventas con
-        // ciudad (sin importar la bodega), porque una bodega de despacho se
-        // abastece según lo que se entrega en las ciudades que tiene asignadas.
-        if (localCol.CIUDAD) {
-          const ciudad = celTexto(values[localCol.CIUDAD]).trim();
-          const ciudad_norm = normCiudad(ciudad);
-          if (ciudad_norm) {
-            const cantC = nnum(values[localCol.CANTIDAD]);
-            const galC = localCol.GALONES ? nnum(values[localCol.GALONES]) : 0;
-            const unidadC = localCol.UNIDAD ? celTexto(values[localCol.UNIDAD]).toUpperCase() : "";
-            const kc = `${periodo}|${ciudad_norm}|${articulo}`;
-            const cc = aggCiudad.get(kc) ?? {
-              periodo, ciudad, ciudad_norm, articulo,
-              cantidad: 0, cantidad_retail: 0, galones: 0,
+        // ciudad (sin importar la bodega).
+        if (ciudad_norm) {
+          const kc = `${periodo}|${ciudad_norm}|${articulo}`;
+          const cc = aggCiudad.get(kc) ?? {
+            periodo, ciudad, ciudad_norm, articulo,
+            cantidad: 0, cantidad_retail: 0, galones: 0,
+          };
+          cc.cantidad += cant;
+          if (esRetail) cc.cantidad_retail += cant;
+          cc.galones += gal;
+          aggCiudad.set(kc, cc);
+        }
+
+        // Detalle por remisión (para la revisión de motivos Ibagué vs externa).
+        // Se guarda TODA línea con ciudad y remisión, de cualquier bodega.
+        if (ciudad_norm && localCol.REMISION) {
+          const remision = celTexto(values[localCol.REMISION]).trim();
+          const pv = remision.toUpperCase().replace(/-R\d+\s*$/, "").trim();
+          if (pv) {
+            const bodNom = localCol.BODEGA_NOMBRE ? celTexto(values[localCol.BODEGA_NOMBRE]).trim() : "";
+            // "Salió de Ibagué/central" = la línea NO despachó desde una bodega
+            // externa satélite (equitel_* / ol_t_*). Cubre la planta de Ibagué y
+            // todas sus bodegas centrales (MATERIAL POP, reservas, novedades,
+            // consignaciones, etc.), que no están en el MAP de externas. Solo si
+            // la bodega que despachó es una externa, la línea salió de la externa.
+            const codigoBod = MAP[bod];
+            const esExterna = !!codigoBod && CODIGOS_EXTERNOS.has(codigoBod);
+            const esIbague = !esExterna;
+            const kl = `${periodo}|${pv}|${articulo}|${bodNom}`;
+            const cl = aggLineas.get(kl) ?? {
+              periodo,
+              fecha: fechaISO(values[localCol.FECHA]),
+              pv,
+              remision,
+              cliente: localCol.CLIENTE ? celTexto(values[localCol.CLIENTE]).trim() : "",
+              nit: localCol.NIT ? celTexto(values[localCol.NIT]).trim() : "",
+              ciudad,
+              ciudad_norm,
+              bodega_nombre: bodNom,
+              es_ibague: esIbague,
+              articulo,
+              descripcion: localCol.DESCRIPCION ? celTexto(values[localCol.DESCRIPCION]).trim() : "",
+              cantidad: 0,
+              unidad_negocio: unidad,
+              es_retail: esRetail,
             };
-            cc.cantidad += cantC;
-            if (unidadC.includes("RETAIL")) cc.cantidad_retail += cantC;
-            cc.galones += galC;
-            aggCiudad.set(kc, cc);
+            cl.cantidad += cant;
+            aggLineas.set(kl, cl);
           }
         }
 
-        const bod = celTexto(values[localCol.BODEGA]).trim();
         const codigo = MAP[bod];
         if (!codigo || !CODIGOS_EXTERNOS.has(codigo)) continue;
         const key = `${periodo}|${codigo}|${articulo}`;
@@ -575,9 +787,6 @@ export async function sincronizarVentas(): Promise<SyncResult> {
           cantidad_retail: 0,
           galones: 0,
         };
-        const cant = nnum(values[localCol.CANTIDAD]);
-        const gal = localCol.GALONES ? nnum(values[localCol.GALONES]) : 0;
-        const unidad = localCol.UNIDAD ? celTexto(values[localCol.UNIDAD]).toUpperCase() : "";
         cur.cantidad += cant;
         if (unidad.includes("RETAIL")) cur.cantidad_retail += cant;
         cur.galones += gal;
@@ -630,6 +839,18 @@ export async function sincronizarVentas(): Promise<SyncResult> {
       const { error } = await admin.from("ventas_ciudad").insert(filasCiudad.slice(i, i + 1000));
       if (error) throw new Error(`ventas_ciudad: ${error.message}`);
     }
+
+    // Detalle por remisión (para la revisión de motivos de despacho desde Ibagué).
+    const filasLineas = Array.from(aggLineas.values());
+    const periodosLineas = Array.from(new Set(filasLineas.map((f) => f.periodo)));
+    if (periodosLineas.length > 0) {
+      await admin.from("despacho_lineas").delete().in("periodo", periodosLineas);
+    }
+    for (let i = 0; i < filasLineas.length; i += 1000) {
+      const { error } = await admin.from("despacho_lineas").insert(filasLineas.slice(i, i + 1000));
+      if (error) throw new Error(`despacho_lineas: ${error.message}`);
+    }
+
     await admin.from("sync_log").insert({
       fuente: "drive-ventas",
       archivo: nombre,
