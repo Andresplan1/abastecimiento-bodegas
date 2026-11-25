@@ -30,6 +30,7 @@ const GRUPOS: Grupo[] = [
       { href: "/dashboard", label: "Inicio", icon: "home", roles: ALL },
       { href: "/inventario", label: "Inventario", icon: "box", roles: ALL },
       { href: "/abastecimiento", label: "Seguimiento de pedidos", icon: "truck", roles: ALL },
+      { href: "/solicitudes", label: "Solicitar productos", icon: "inbox", roles: ["vendedor", "admin"] },
       { href: "/logistica/cruce", label: "Revisión de despachos", icon: "search", roles: ["admin", "logistica"] },
       { href: "/logistica/ciudades", label: "Ciudades de entrega", icon: "pin", roles: ["admin", "logistica"] },
     ],

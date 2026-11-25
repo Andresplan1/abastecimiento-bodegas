@@ -95,6 +95,13 @@ const PATHS: Record<string, React.ReactNode> = {
     </>
   ),
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  inbox: (
+    <>
+      <path d="M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7" />
+      <path d="M4 13h4l2 3h4l2-3h4" />
+      <path d="M4 13v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+    </>
+  ),
   dot: <circle cx="12" cy="12" r="2" />,
 };
 

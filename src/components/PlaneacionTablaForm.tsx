@@ -19,41 +19,45 @@ export interface FilaPlan {
   sugerido: number;
   asignada_actual: number | null;
   abc?: string | null;
+  /** Cantidad solicitada por un comercial para este producto en esta bodega. */
+  solicitado?: number;
 }
 
-// Días objetivo de cobertura para la sugerencia (y tope máximo).
-const DIAS_OBJETIVO = 30;
-const DIAS_TOPE = 30;
-
-// Cantidad sugerida = lo que falta para dejar la satélite con DIAS_OBJETIVO (30)
-// días de consumo. Sin consumo, no sugiere (0).
-function sugerir(f: FilaPlan): number {
-  const consumo = Number(f.consumo_mes_zona) || 0;
-  if (consumo <= 0) return 0;
-  const inv = Number(f.inv_satelite) || 0;
-  const meta = Math.ceil((consumo / 30) * DIAS_OBJETIVO);
-  return Math.max(0, meta - inv);
-}
-
-// Máximo que se puede enviar sin que la cobertura total pase de 30 días.
-// Sin consumo no aplica tope (∞).
-function maxEnviar30(f: FilaPlan): number {
-  const consumo = Number(f.consumo_mes_zona) || 0;
-  if (consumo <= 0) return Infinity;
-  const inv = Number(f.inv_satelite) || 0;
-  return Math.max(0, Math.ceil((consumo / 30) * DIAS_TOPE) - inv);
-}
-
-// Valor por defecto del campo "A enviar": la sugerencia, o lo guardado, pero
-// SIEMPRE topado a 30 días de cobertura (para no arrastrar borradores viejos).
-function valorInicial(f: FilaPlan): number {
-  const base = f.asignada_actual ?? sugerir(f);
-  return Math.min(base, maxEnviar30(f));
-}
+// Días objetivo de cobertura según rotación (ABC):
+//   · Productos de alta/media rotación (A y B) => 30 días.
+//   · El resto (C, D, E) => 0 días (no se sugiere enviar).
+const DIAS_ALTA = 30; // clases A y B
+const DIAS_BAJA = 0; // clases C, D, E
 
 // ABC-Tendencia efectiva: sin consumo registrado (o clase E) => "E-".
 function abcDe(f: FilaPlan): string {
   return f.abc && f.abc.charAt(0) !== "E" ? f.abc : "E-";
+}
+
+// Días objetivo de este producto según su clase ABC.
+function diasObjetivo(f: FilaPlan): number {
+  const letra = abcDe(f).charAt(0);
+  return letra === "A" || letra === "B" ? DIAS_ALTA : DIAS_BAJA;
+}
+
+// Cantidad sugerida = lo que falta para dejar la satélite con los días objetivo
+// de su clase (30 para A y B, 15 para el resto). Sin consumo, no sugiere (0).
+function sugerir(f: FilaPlan): number {
+  const consumo = Number(f.consumo_mes_zona) || 0;
+  if (consumo <= 0) return 0;
+  const inv = Number(f.inv_satelite) || 0;
+  const meta = Math.ceil((consumo / 30) * diasObjetivo(f));
+  return Math.max(0, meta - inv);
+}
+
+// Valor por defecto del campo "A enviar":
+//   · Si ya hay una cantidad guardada (borrador), se respeta.
+//   · Si no, la sugerencia por rotación; y si el comercial solicitó este
+//     producto para esta bodega, al menos la cantidad solicitada.
+function valorInicial(f: FilaPlan): number {
+  if (f.asignada_actual != null) return f.asignada_actual;
+  const s = sugerir(f);
+  return f.solicitado && f.solicitado > 0 ? Math.max(s, f.solicitado) : s;
 }
 
 export default function PlaneacionTablaForm({
@@ -317,6 +321,11 @@ export default function PlaneacionTablaForm({
                         {r.descripcion}
                       </span>
                     </button>
+                    {r.solicitado && r.solicitado > 0 ? (
+                      <span className="ml-2 text-[10px] font-semibold text-brand bg-brand/10 rounded px-1.5 py-0.5 align-middle whitespace-nowrap">
+                        solicitado por comercial: {r.solicitado}
+                      </span>
+                    ) : null}
                     {sinRotacion && (
                       <span className="ml-2 text-[10px] font-semibold text-red-600 bg-red-100 rounded px-1.5 py-0.5 align-middle">
                         inventario sin rotación
@@ -434,8 +443,9 @@ export default function PlaneacionTablaForm({
       <p className="text-xs text-gray-400 mt-2">
         Kilos ≈ unidades × galones/unidad × {KG_POR_GALON} kg/galón (densidad promedio, ajustable por SKU).
         Los campos en <span className="text-amber-600">ámbar</span> superan el inventario disponible en la bodega
-        principal A11-001. La sugerencia busca dejar la satélite con <b>30 días</b> de consumo (si no hay consumo,
-        sugiere 0). La columna <b>ABC</b> es la clasificación ABC-Tendencia (rotación de
+        principal A11-001. La sugerencia deja la satélite con <b>30 días</b> de consumo en productos <b>A y B</b>
+        (alta rotación) y <b>15 días</b> en el resto (si no hay consumo, sugiere 0). La columna <b>ABC</b> es la
+        clasificación ABC-Tendencia (rotación de
         los últimos 10 meses; A = alta rotación … E = sin rotación, con signo de tendencia + / −). Las
         filas en <span className="text-red-600">rojo</span> tienen inventario en la satélite <b>sin consumo</b> (no
         rota): revísalas. Solo se envían a logística las líneas con cantidad mayor a 0.
