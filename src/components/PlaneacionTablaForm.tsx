@@ -85,6 +85,17 @@ export default function PlaneacionTablaForm({
     return o;
   });
 
+  // Recalcula TODAS las cantidades a la sugerencia actual (30 días para A/B, 0
+  // para C/D/E, respetando lo pedido por el comercial), ignorando borradores viejos.
+  function restablecerSugerencia() {
+    const o: Record<string, number> = {};
+    filas.forEach((f) => {
+      const s = sugerir(f);
+      o[f.articulo] = f.solicitado && f.solicitado > 0 ? Math.max(s, f.solicitado) : s;
+    });
+    setCant(o);
+  }
+
   // Fila expandida con consumo/estadísticas + ventana de detalle por cliente.
   const [expandido, setExpandido] = useState<string | null>(null);
   const [statsCache, setStatsCache] = useState<Record<string, SerieStats | "cargando">>({});
@@ -199,6 +210,9 @@ export default function PlaneacionTablaForm({
             <span className="text-gray-400"> · </span>
             <span className="font-semibold text-brand">{nf1.format(totalKilos)} kg</span>
           </div>
+          <button type="button" onClick={restablecerSugerencia} className="btn-ghost flex-1 sm:flex-none">
+            Restablecer a sugerencia
+          </button>
           <button type="button" onClick={() => setVerResumen(true)} className="btn-ghost flex-1 sm:flex-none">
             Ver resumen
           </button>
