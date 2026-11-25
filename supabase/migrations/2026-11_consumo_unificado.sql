@@ -14,6 +14,19 @@
 --  Ejecuta en el SQL Editor. Idempotente (create or replace).
 -- =============================================================================
 
+-- 0) Elimina CUALQUIER versión previa de estas funciones (evita ambigüedad de
+--    sobrecargas que rompe la llamada desde la app). Idempotente.
+do $$
+declare r record;
+begin
+  for r in
+    select oid::regprocedure as sig from pg_proc
+    where proname in ('rpc_planeacion_tabla', 'rpc_inventario_dias', 'rpc_consumo_articulo')
+  loop
+    execute 'drop function if exists ' || r.sig || ' cascade';
+  end loop;
+end $$;
+
 -- 1) Consumo mensual por producto para una bodega (fuente única de verdad).
 create or replace function rpc_consumo_articulo(
   p_bodega bigint, p_meses int default 12, p_solo_retail boolean default true
@@ -116,6 +129,9 @@ language sql stable as $$
   left join consumo cs on cs.articulo = iv.articulo
   order by iv.cant desc;
 $$;
+
+-- Recarga el esquema de PostgREST (para que la API vea las funciones nuevas ya).
+notify pgrst, 'reload schema';
 
 -- =============================================================================
 --  FIN
