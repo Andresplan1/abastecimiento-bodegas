@@ -21,19 +21,17 @@ export interface FilaPlan {
   abc?: string | null;
 }
 
-// Días objetivo de cobertura para la sugerencia y tope máximo.
-const DIAS_OBJETIVO = 15;
+// Días objetivo de cobertura para la sugerencia (y tope máximo).
+const DIAS_OBJETIVO = 30;
 const DIAS_TOPE = 30;
 
-// Cantidad sugerida = lo que falta para cubrir ~DIAS_OBJETIVO días de consumo,
-// SIN pasar de DIAS_TOPE (30) días de cobertura total. Sin consumo, no sugiere.
+// Cantidad sugerida = lo que falta para dejar la satélite con DIAS_OBJETIVO (30)
+// días de consumo. Sin consumo, no sugiere (0).
 function sugerir(f: FilaPlan): number {
   const consumo = Number(f.consumo_mes_zona) || 0;
   if (consumo <= 0) return 0;
   const inv = Number(f.inv_satelite) || 0;
-  const cd = consumo / 30; // consumo diario
-  // meta: cubrir 15 días (redondeo hacia arriba) pero sin exceder 30 días.
-  const meta = Math.min(Math.ceil(cd * DIAS_OBJETIVO), Math.floor(cd * DIAS_TOPE));
+  const meta = Math.ceil((consumo / 30) * DIAS_OBJETIVO);
   return Math.max(0, meta - inv);
 }
 
@@ -43,7 +41,7 @@ function maxEnviar30(f: FilaPlan): number {
   const consumo = Number(f.consumo_mes_zona) || 0;
   if (consumo <= 0) return Infinity;
   const inv = Number(f.inv_satelite) || 0;
-  return Math.max(0, Math.floor((consumo / 30) * DIAS_TOPE) - inv);
+  return Math.max(0, Math.ceil((consumo / 30) * DIAS_TOPE) - inv);
 }
 
 // Valor por defecto del campo "A enviar": la sugerencia, o lo guardado, pero
@@ -120,10 +118,11 @@ export default function PlaneacionTablaForm({
     }
   }
 
+  // RETAIL viene activo por defecto (operación RETAIL). Al desmarcar se fija retail=0.
   function toggleRetail(on: boolean) {
     const p = new URLSearchParams(searchParams.toString());
-    if (on) p.set("retail", "1");
-    else p.delete("retail");
+    if (on) p.delete("retail");
+    else p.set("retail", "0");
     router.push(`${pathname}?${p.toString()}`);
   }
 
@@ -435,8 +434,8 @@ export default function PlaneacionTablaForm({
       <p className="text-xs text-gray-400 mt-2">
         Kilos ≈ unidades × galones/unidad × {KG_POR_GALON} kg/galón (densidad promedio, ajustable por SKU).
         Los campos en <span className="text-amber-600">ámbar</span> superan el inventario disponible en la bodega
-        principal A11-001. La sugerencia busca cubrir <b>15 días</b> de consumo, <b>sin pasar de 30 días</b> de
-        cobertura (si no hay consumo, sugiere 0). La columna <b>ABC</b> es la clasificación ABC-Tendencia (rotación de
+        principal A11-001. La sugerencia busca dejar la satélite con <b>30 días</b> de consumo (si no hay consumo,
+        sugiere 0). La columna <b>ABC</b> es la clasificación ABC-Tendencia (rotación de
         los últimos 10 meses; A = alta rotación … E = sin rotación, con signo de tendencia + / −). Las
         filas en <span className="text-red-600">rojo</span> tienen inventario en la satélite <b>sin consumo</b> (no
         rota): revísalas. Solo se envían a logística las líneas con cantidad mayor a 0.

@@ -12,22 +12,26 @@ export const dynamic = "force-dynamic";
 export default async function InventarioPage({
   searchParams,
 }: {
-  searchParams: { bodega?: string };
+  searchParams: { bodega?: string; retail?: string };
 }) {
   const profile = await requireProfile();
   const supabase = createClient();
   // El rol comercial (vendedor) no ve costos, solo cantidades.
   const esComercial = profile.rol === "vendedor";
+  // RETAIL activo por defecto (igual que Planeación), para que el consumo concuerde.
+  const soloRetail = searchParams.retail !== "0";
 
   const { data: bodegasData } = await supabase.from("bodegas").select("*").order("nombre");
   const bodegas = (bodegasData ?? []) as Bodega[];
   const bodegaId = Number(searchParams.bodega) || bodegas[0]?.id;
 
-  const { data: filasData } = await supabase
-    .from("v_dias_inventario")
-    .select("*")
-    .eq("bodega_id", bodegaId);
+  // Mismo consumo que Planeación (rpc_consumo_articulo), para que los días concuerden.
+  const { data: filasData } = await supabase.rpc("rpc_inventario_dias", {
+    p_bodega: bodegaId,
+    p_solo_retail: soloRetail,
+  });
   const filas = (filasData ?? []) as any[];
+  const qsRetail = soloRetail ? "" : "&retail=0";
 
   const { data: fechaData } = await supabase
     .from("inventario")
@@ -59,9 +63,9 @@ export default async function InventarioPage({
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold text-gray-800">Inventario</h1>
-        <p className="text-gray-500 text-lg mt-1">
-          Cuánto producto hay en cada bodega hoy. Solo para consultar.
+        <h1 className="page-title">Inventario</h1>
+        <p className="page-desc">
+          Cuánto producto hay en cada bodega hoy, y cuántos días dura. Solo para consultar.
         </p>
         <p className="text-gray-400 text-base mt-0.5">
           Datos al {fecha}.
@@ -86,11 +90,11 @@ export default async function InventarioPage({
         </p>
       </Ayuda>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {bodegas.map((b) => (
           <Link
             key={b.id}
-            href={`/inventario?bodega=${b.id}`}
+            href={`/inventario?bodega=${b.id}${qsRetail}`}
             className={`text-base font-medium px-4 py-2.5 rounded-xl border-2 ${
               b.id === bodegaId ? "bg-brand text-white border-brand" : "border-gray-300 text-gray-600 bg-white hover:bg-gray-50"
             }`}
@@ -98,6 +102,15 @@ export default async function InventarioPage({
             {b.nombre}
           </Link>
         ))}
+        <Link
+          href={`/inventario?bodega=${bodegaId}${soloRetail ? "&retail=0" : ""}`}
+          className={`ml-auto text-sm font-medium px-3 py-2 rounded-lg border-2 ${
+            soloRetail ? "bg-brand text-white border-brand" : "border-gray-300 text-gray-600 bg-white hover:bg-gray-50"
+          }`}
+          title="Calcular el consumo y los días solo con ventas RETAIL (recomendado, igual que Planeación)"
+        >
+          Solo RETAIL
+        </Link>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

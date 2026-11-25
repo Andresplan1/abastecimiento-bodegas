@@ -26,7 +26,8 @@ export default async function PlaneacionPage({
   const bodegas = (bodegasData ?? []) as Bodega[];
   const bodegaId = Number(searchParams.bodega) || bodegas[0]?.id;
   const periodo = searchParams.periodo || periodoDefault();
-  const soloRetail = searchParams.retail === "1";
+  // RETAIL activo por defecto (operación RETAIL); se desactiva con retail=0.
+  const soloRetail = searchParams.retail !== "0";
 
   const [tabla, asig, abc] = await Promise.all([
     supabase.rpc("rpc_planeacion_tabla", { p_bodega: bodegaId, p_meses: 12, p_solo_retail: soloRetail }),
